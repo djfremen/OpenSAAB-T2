@@ -199,6 +199,7 @@ final class PrivateAutomation {
     let value: [String: Any] = ["schema": 1, "private_operator_binding": true,
       "utc": ISO8601DateFormatter().string(from: Date()), "busy": shell.busy,
       "operator_action_pending": actionPending,
+      "diagnostic_activity_active": shell.session?.diagnosticActivityActive == true,
       "window_title": shell.window.title,
       "program_name": Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "",
       "pending_firmware": shell.choices.flatMap { choices in

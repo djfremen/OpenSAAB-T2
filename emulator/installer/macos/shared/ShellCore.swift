@@ -359,6 +359,19 @@ final class BoundedConsoleLog {
   func close() throws { try file?.close(); file = nil }
   deinit { try? file?.close() }
 }
+// A live diagnostic session is user-initiated work even when its window is
+// obscured. Keep its timers/I/O responsive; release the assertion on Stop/exit.
+final class DiagnosticActivity {
+  private var token: NSObjectProtocol?
+  var active: Bool { token != nil }
+  init() {
+    token = ProcessInfo.processInfo.beginActivity(options:.userInitiated,reason:"OpenSAAB vehicle diagnostic session")
+  }
+  func close() {
+    if let token { ProcessInfo.processInfo.endActivity(token); self.token = nil }
+  }
+  deinit { close() }
+}
 final class EmulatorSession {
   let process = Process(), run: URL
   private(set) var adapter: USBAdapterEndpoint?
@@ -375,6 +388,8 @@ final class EmulatorSession {
   private let pipe = Pipe(), log: BoundedConsoleLog, lock = NSLock()
   private var console = Data(), queue: [String] = [], frameDate: Date?
   private var consolePersistenceFailed = false
+  private var diagnosticActivity: DiagnosticActivity?
+  var diagnosticActivityActive: Bool { diagnosticActivity?.active == true }
   // MX+ outcome evidence latched per line as output streams (Android readLogs parity),
   // so console truncation or late delivery cannot hide the read-gate rejection.
   private var partialLine = Data(), rejectedLatched = false, outputEnded = false
@@ -520,6 +535,7 @@ final class EmulatorSession {
       pipe.fileHandleForReading.readabilityHandler = nil
       throw error
     }
+    if connected { diagnosticActivity = DiagnosticActivity() }
     let metadata: [String: Any] = [
       "pid": process.processIdentifier, "mode": mxBridge != nil ? "obdlink-original-firmware-read" : self.adapter == nil ? "offline" : mode.rawValue, "architecture": shellArchitecture, "run": run.path,
       "adapter": mxBridge != nil ? "obdlink_mxp" : self.adapter?.kind.rawValue ?? "offline",
@@ -617,6 +633,7 @@ final class EmulatorSession {
     }
     try? JSONSerialization.data(withJSONObject:evidence).write(to:run.appendingPathComponent("cleanup-evidence.json"),options:.atomic)
     stopOutcome = outcome
+    diagnosticActivity?.close(); diagnosticActivity = nil
     return outcome.continuationSafe
   }
   deinit {
@@ -624,5 +641,6 @@ final class EmulatorSession {
     mx?.close()
     pipe.fileHandleForReading.readabilityHandler = nil
     try? log.close()
+    diagnosticActivity?.close()
   }
 }

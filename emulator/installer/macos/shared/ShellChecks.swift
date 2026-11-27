@@ -310,6 +310,10 @@ enum ShellChecks {
     try bundled(catalog: catalog, temp: temp.appendingPathComponent("bundled-check"))
   }
   static func consoleRetention() throws {
+    let activity = DiagnosticActivity()
+    try need(activity.active,"live diagnostic activity assertion starts")
+    activity.close(); activity.close()
+    try need(!activity.active,"diagnostic activity ends idempotently")
     let dir = fm.temporaryDirectory.appendingPathComponent("console-retention-" + UUID().uuidString)
     try fm.createDirectory(at:dir,withIntermediateDirectories:true)
     defer { try? fm.removeItem(at:dir) }

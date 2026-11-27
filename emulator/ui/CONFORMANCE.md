@@ -22,7 +22,7 @@ and physical evidence remain separate. No ECM Add/Remove qualification or prior
 failure diagnosis follows from these changes.
 ## Log retention diagnostic preview · November 27, 2026
 
-0.2.29-ecm-preview.4 uses four bounded 16 MiB segments for the shared Tech2 log
+0.2.29-ecm-preview.5 uses four bounded 16 MiB segments for the shared Tech2 log
 and macOS console. Reaching a segment boundary does not stop diagnostics;
 the console continues draining and retains the latest worker output. No setup,
 firmware key, consent, adapter permission or security workflow changes. Exact

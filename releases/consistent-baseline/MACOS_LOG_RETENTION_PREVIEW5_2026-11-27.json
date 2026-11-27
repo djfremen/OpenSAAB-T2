@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "0.2.29-ecm-preview.4",
+  "version": "0.2.29-ecm-preview.5",
   "predecessor": "a3997e1bb29e930229a4a936b97fe26fbe63361c",
   "scope": "Bounded Tech2/macOS console retention without a log-size session stop",
   "security_access": {"policy": "security-access-password-1", "mode": "no_operator_password"},
