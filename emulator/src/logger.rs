@@ -5,10 +5,62 @@
 //! file persistence to `tech2.log`, headless console streaming, and live rendering for the attached GUI console.
 
 use std::collections::VecDeque;
-use std::fs::{File, OpenOptions};
-use std::io::Write;
+use std::fs::File;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
+
+// The active session owns this bounded history. Rotation never sends a vehicle
+// command or ends diagnostics; persistence failures remain errors.
+const LOG_SEGMENT_BYTES: u64 = 16 * 1024 * 1024;
+const LOG_BACKUPS: usize = 3;
+struct LogFile {
+    path: PathBuf,
+    file: Option<File>,
+    bytes: u64,
+    limit: u64,
+}
+impl LogFile {
+    fn open(path: &Path, limit: u64) -> io::Result<Self> {
+        Ok(Self { path: path.to_owned(), file: Some(File::create(path)?), bytes: 0, limit })
+    }
+    fn backup(&self, index: usize) -> PathBuf {
+        let mut path = self.path.as_os_str().to_os_string();
+        path.push(format!(".{index}"));
+        path.into()
+    }
+    fn write(&mut self, record: &[u8]) -> io::Result<()> {
+        if record.len() as u64 > self.limit {
+            return Err(io::Error::other("diagnostic log record exceeds segment limit"));
+        }
+        if self.bytes + record.len() as u64 > self.limit {
+            self.flush()?;
+            self.file.take(); // close before rename, including on Windows
+            match std::fs::remove_file(self.backup(LOG_BACKUPS)) {
+                Ok(()) => {},
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+                Err(e) => return Err(e),
+            }
+            for index in (1..LOG_BACKUPS).rev() {
+                match std::fs::rename(self.backup(index), self.backup(index + 1)) {
+                    Ok(()) => {},
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+                    Err(e) => return Err(e),
+                }
+            }
+            std::fs::rename(&self.path, self.backup(1))?;
+            self.file = Some(File::create(&self.path)?);
+            self.bytes = 0;
+        }
+        self.file.as_mut().ok_or_else(|| io::Error::other("diagnostic log unavailable after rotation failure"))?.write_all(record)?;
+        self.bytes += record.len() as u64;
+        Ok(())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.as_mut().ok_or_else(|| io::Error::other("diagnostic log unavailable"))?.flush()
+    }
+}
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum LogLevel {
@@ -64,7 +116,7 @@ pub struct Tech2Logger {
     pub total_errors: u32,
     pub total_warnings: u32,
     pub total_crashes: u32,
-    log_file: Option<File>,
+    log_file: Option<LogFile>,
     file_error: Option<String>,
     pub print_stdout: bool,
 }
@@ -117,15 +169,15 @@ impl Tech2Logger {
         // Persistent file write
         if let Some(f) = &mut self.log_file {
             let secs = elapsed_ms as f64 / 1000.0;
-            if let Err(error) = writeln!(
-                f,
-                "[{:8.3}s | {:10}] [{:5}] [{:6}] {}",
+            let record = format!(
+                "[{:8.3}s | {:10}] [{:5}] [{:6}] {}\n",
                 secs,
                 insns,
                 level.tag(),
                 subsystem,
                 msg
-            ) {
+            );
+            if let Err(error) = f.write(record.as_bytes()) {
                 self.file_error = Some(error.to_string());
             }
         }
@@ -218,11 +270,7 @@ impl Default for Tech2Logger {
 }
 
 pub fn init_file(path: &std::path::Path) -> std::io::Result<()> {
-    let file = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(path)?;
+    let file = LogFile::open(path, LOG_SEGMENT_BYTES)?;
     let mut logger = get_logger()
         .lock()
         .map_err(|_| std::io::Error::other("logger lock poisoned"))?;
@@ -360,6 +408,45 @@ pub fn record_crash_report(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_rotation_retains_latest_complete_records_with_bounded_history() {
+        let dir = std::env::temp_dir().join(format!("opensaab-log-rotation-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tech2.log");
+        let mut file = LogFile::open(&path, 128).unwrap();
+        for index in 0..100 {
+            file.write(format!("record-{index:03}: complete diagnostic event\n").as_bytes()).unwrap();
+        }
+        file.flush().unwrap();
+        let mut retained = String::new();
+        for index in (0..=LOG_BACKUPS).rev() {
+            let p = if index == 0 { path.clone() } else { file.backup(index) };
+            assert!(std::fs::metadata(&p).unwrap().len() <= 128);
+            retained.push_str(&std::fs::read_to_string(p).unwrap());
+        }
+        assert!(retained.ends_with("record-099: complete diagnostic event\n"));
+        assert!(!retained.contains("record-000"));
+        let numbers: Vec<_> = retained.lines().map(|s| s[7..10].parse::<usize>().unwrap()).collect();
+        assert!(numbers.windows(2).all(|pair| pair[1] == pair[0] + 1));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), LOG_BACKUPS + 1);
+        drop(file);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rotation_failure_is_reported_and_does_not_silently_discard_output() {
+        let dir = std::env::temp_dir().join(format!("opensaab-log-error-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut file = LogFile::open(&dir.join("tech2.log"), 8).unwrap();
+        file.write(b"12345678").unwrap();
+        std::fs::create_dir(file.backup(LOG_BACKUPS)).unwrap();
+        assert!(file.write(b"next").is_err());
+        assert!(file.flush().is_err());
+        assert_eq!(std::fs::read(&file.path).unwrap(), b"12345678");
+        drop(file);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn link_history_survives_queue_noise_and_remains_bounded() {

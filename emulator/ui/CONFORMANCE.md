@@ -20,3 +20,11 @@ transmission, ECU acceptance, durable writes or a complete Add phase. Raw errors
 vehicle/security bytes and local paths remain private. Exact package, installed
 and physical evidence remain separate. No ECM Add/Remove qualification or prior
 failure diagnosis follows from these changes.
+## Log retention diagnostic preview · November 27, 2026
+
+0.2.29-ecm-preview.3 uses four bounded 16 MiB segments for the shared Tech2 log
+and macOS console. Reaching a segment boundary does not stop diagnostics;
+the console continues draining and retains the latest worker output. No setup,
+firmware key, consent, adapter permission or security workflow changes. Exact
+Intel installed/read-only checks and other-target qualification remain pending
+until separately recorded. ECM/PDM Add/Remove is not qualified by this change.

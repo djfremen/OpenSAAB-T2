@@ -102,15 +102,9 @@ impl<'a> Session<'a> {
         self.next = now + Duration::from_millis(10);
         if now >= self.next_limits {
             self.next_limits = now + Duration::from_secs(1);
-            // Trace owns bounded rotation (32 MiB segments, four files). The
-            // old 16 MiB session limit stopped live collection before its first
-            // rotation. Keep the guard only for the non-rotating console log.
-            for name in ["tech2.log"] {
-                if fs::metadata(self.dir.join(name)).is_ok_and(|m| m.len() > 16 * 1024 * 1024) {
-                    println!("SESSION: Log size limit reached; restart to continue");
-                    return Ok(Poll::Stop);
-                }
-            }
+            // The logger and trace own bounded retention. Reaching a segment
+            // boundary must never stop a live vehicle session.
+            crate::logger::check_file()?;
         }
         // Input is polled independently from rendering and log housekeeping.
         if now >= self.next_frame {
@@ -276,11 +270,11 @@ mod tests {
         fs::File::create(dir.join("tech2.log")).unwrap().set_len(17 * 1024 * 1024).unwrap();
         mdi.next = Instant::now();
         mdi.next_limits = Instant::now();
-        assert!(matches!(mdi.poll(&mut cpu, &mut bus).unwrap(), Poll::Stop));
+        assert!(matches!(mdi.poll(&mut cpu, &mut bus).unwrap(), Poll::Continue));
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]
-    fn rotating_trace_does_not_stop_live_session_but_unbounded_log_still_does() {
+    fn retained_log_segment_boundaries_do_not_stop_live_session() {
         let dir = std::env::temp_dir().join(format!("opensaab-log-limit-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         fs::File::create(dir.join("trace.jsonl")).unwrap().set_len(17 * 1024 * 1024).unwrap();
@@ -292,7 +286,7 @@ mod tests {
         fs::File::create(dir.join("tech2.log")).unwrap().set_len(17 * 1024 * 1024).unwrap();
         session.next = Instant::now();
         session.next_limits = Instant::now();
-        assert!(matches!(session.poll(&mut cpu, &mut bus).unwrap(), Poll::Stop));
+        assert!(matches!(session.poll(&mut cpu, &mut bus).unwrap(), Poll::Continue));
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]

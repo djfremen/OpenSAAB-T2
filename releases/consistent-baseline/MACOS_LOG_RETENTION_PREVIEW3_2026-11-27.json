@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "version": "0.2.29-ecm-preview.3",
+  "predecessor": "a3997e1bb29e930229a4a936b97fe26fbe63361c",
+  "scope": "Bounded Tech2/macOS console retention without a log-size session stop",
+  "security_access": {"policy": "security-access-password-1", "mode": "no_operator_password"},
+  "interface_change": "No controls, firmware keys or security workflow change",
+  "offline_rust": {"passed": 448, "ignored_external_fixtures": 16, "failed": 0},
+  "macos_x86_64": "Exact candidate packaging, installation and read-only vehicle verification pending",
+  "macos_arm64": "Exact candidate software verification pending; physical workflow unqualified",
+  "ios": "Shared logger source changed; this revision's native build and host/physical verification pending",
+  "android_windows": "Shared source available on this branch; release adoption and exact-artifact testing pending",
+  "limits": ["No ECM/PDM Add/Remove qualification", "No configuration Repair or DTC clear qualification", "Existing 30-minute Nano deadline remains", "No diagnosis of the serial disconnect's physical cause"]
+}

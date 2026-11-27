@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 SOURCES = HERE / "shared"
 EMULATOR = HERE.parents[1]
 ROOT = EMULATOR.parent
-VERSION = "0.2.29-ecm-preview.2"
+VERSION = "0.2.29-ecm-preview.3"
 TARGETS = {"arm64": "aarch64-apple-darwin", "x86_64": "x86_64-apple-darwin"}
 
 def run(*args, **kwargs):
@@ -187,7 +187,8 @@ def main():
             support_profile="android-approved" if support_inputs else "import-only",
             support_files=support if support_inputs else {}, signing="ad-hoc; not notarized",
             minimum_macos="12.0", rust_target=target_triple,
-            private_candidate=True, source_shape=source_shape, nano_qualification="installed-app/hardware pending; CLI predecessor scope remains separate",
+            private_candidate=True, source_shape=source_shape, nano_qualification="exact Intel installed-app/read-only validation pending; no ECM/PDM Add qualification",
+            log_retention={"tech2_log":"16 MiB segments, three backups; rotation does not stop diagnostics", "macos_console":"16 MiB segments, three backups; always drains worker output", "persistence_failures":"retained as errors; no invented vehicle success", "physical_validation":"pending exact candidate"},
             mdi_workflow={"Android_reference":"0.1.0-preview.70","shared_package":"opensaab-mdi-workflow","USB_binding":"native-IOKit","installed_guest_qualification":"pending","reference_manifest_sha256":digest(ROOT / "shared/mdi-workflow/ANDROID_REFERENCE.json")},
             mcp={"server":"opensaab-mcp","transport":"stdio","native_binding":"MCPBinding.swift","native_menu_source":"original_guest_lcd","enabled":"off by default; explicit app-menu action or --mcp-dir","protocol_versions":["2024-11-05","2025-03-26","2025-06-18","2025-11-25"]},
             security_transfer_prompt={"english":"original wording","localized":"derived from the session card message database (TIS2000 title, step 1, RS232 step); no compiled translations","lcd_capture":"screen.txt (ASCII) + screen.raw (diagnostic)"},

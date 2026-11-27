@@ -237,6 +237,7 @@ enum ShellChecks {
     print("PASS " + message)
   }
   static func unit(catalog: URL) throws {
+    try consoleRetention()
     try nanoBinding()
     let temp = fm.temporaryDirectory.appendingPathComponent("opensaab-check-" + UUID().uuidString)
     defer { try? fm.removeItem(at: temp) }
@@ -307,6 +308,34 @@ enum ShellChecks {
     try menuShortcuts()
     try securityWorkspace(temp: temp.appendingPathComponent("security-check"))
     try bundled(catalog: catalog, temp: temp.appendingPathComponent("bundled-check"))
+  }
+  static func consoleRetention() throws {
+    let dir = fm.temporaryDirectory.appendingPathComponent("console-retention-" + UUID().uuidString)
+    try fm.createDirectory(at:dir,withIntermediateDirectories:true)
+    defer { try? fm.removeItem(at:dir) }
+    let path = dir.appendingPathComponent("console.log")
+    let sink = try BoundedConsoleLog(path,limit:64)
+    let bytes = Data((0..<1000).map { UInt8($0 % 251) })
+    try sink.append(bytes.prefix(27)); try sink.append(bytes.dropFirst(27))
+    try sink.close()
+    var retained = Data()
+    for index in stride(from:3,through:0,by:-1) {
+      let file = URL(fileURLWithPath:path.path + (index == 0 ? "" : ".\(index)"))
+      let chunk = try Data(contentsOf:file)
+      try need(chunk.count <= 64,"each console retention segment is bounded")
+      retained.append(chunk)
+    }
+    try need(retained == bytes.suffix(retained.count),"console retains the newest bytes across fragmented and oversized pipe reads")
+    try need(sink.rotations == 15,"console continues through repeated retention boundaries")
+    try need(try fm.contentsOfDirectory(atPath:dir.path).count == 4,"console has only four retained segments")
+    let failPath = dir.appendingPathComponent("failure.log")
+    let failing = try BoundedConsoleLog(failPath,limit:1)
+    try failing.append(Data([1]))
+    let obstruction = URL(fileURLWithPath:failPath.path + ".3")
+    try fm.createDirectory(at:obstruction,withIntermediateDirectories:false)
+    var rejected = false
+    do { try failing.append(Data([2])) } catch { rejected = true }
+    try need(rejected && fm.fileExists(atPath:obstruction.path),"console retention reports failure and preserves an unexpected directory")
   }
   static func startupReport(temp:URL) throws {
     let vin = "YS3FD49YX41000001"

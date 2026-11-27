@@ -319,6 +319,44 @@ struct SessionStopOutcome {
     return protocolCleanupConfirmed ? "user_stop" : "protocol_cleanup_failed"
   }
 }
+// Per-session console retention. Always drain the worker pipe and retain its
+// newest output, including final failure and cleanup lines after the first 16 MiB.
+final class BoundedConsoleLog {
+  let url: URL, limit: Int
+  private var file: FileHandle?
+  private(set) var bytes = 0, rotations = 0
+  init(_ url: URL, limit: Int = 16 * 1024 * 1024) throws {
+    guard limit > 0 else { throw ShellError.message("Invalid console segment limit.") }
+    self.url = url; self.limit = limit
+    guard fm.createFile(atPath:url.path,contents:nil) else { throw ShellError.message("Cannot create console log.") }
+    file = try FileHandle(forWritingTo:url)
+  }
+  private func backup(_ index: Int) -> URL { URL(fileURLWithPath:url.path + ".\(index)") }
+  func append(_ data: Data) throws {
+    var offset = 0
+    while offset < data.count {
+      if bytes == limit {
+        try file?.close(); file = nil
+        if fm.fileExists(atPath:backup(3).path) {
+          _ = try regularSize(backup(3))
+          try fm.removeItem(at:backup(3))
+        }
+        for index in stride(from:2,through:1,by:-1) {
+          if fm.fileExists(atPath:backup(index).path) { try fm.moveItem(at:backup(index),to:backup(index+1)) }
+        }
+        try fm.moveItem(at:url,to:backup(1))
+        guard fm.createFile(atPath:url.path,contents:nil) else { throw ShellError.message("Cannot rotate console log.") }
+        file = try FileHandle(forWritingTo:url); bytes = 0; rotations += 1
+      }
+      guard let handle = file else { throw ShellError.message("Console log is unavailable after a retention failure.") }
+      let end = min(data.count,offset + limit - bytes)
+      try handle.write(contentsOf:data.subdata(in:offset..<end))
+      bytes += end - offset; offset = end
+    }
+  }
+  func close() throws { try file?.close(); file = nil }
+  deinit { try? file?.close() }
+}
 final class EmulatorSession {
   let process = Process(), run: URL
   private(set) var adapter: USBAdapterEndpoint?
@@ -332,8 +370,9 @@ final class EmulatorSession {
   /// The MX+ worker (Android libtech2_mx parity) reads encoder bytes from native-key.txt.
   var mailbox: URL { run.appendingPathComponent(mx == nil ? "interactive-key.txt" : "native-key.txt") }
   var canAcceptMenuKey: Bool {running && queue.isEmpty && !fm.fileExists(atPath:mailbox.path)}
-  private let pipe = Pipe(), log: FileHandle, lock = NSLock()
-  private var bytes = 0, console = Data(), queue: [String] = [], frameDate: Date?
+  private let pipe = Pipe(), log: BoundedConsoleLog, lock = NSLock()
+  private var console = Data(), queue: [String] = [], frameDate: Date?
+  private var consolePersistenceFailed = false
   // MX+ outcome evidence latched per line as output streams (Android readLogs parity),
   // so console truncation or late delivery cannot hide the read-gate rejection.
   private var partialLine = Data(), rejectedLatched = false, outputEnded = false
@@ -407,8 +446,7 @@ final class EmulatorSession {
     try JSONSerialization.data(withJSONObject:diagnosticBinding).write(to:run.appendingPathComponent("connection-evidence.json"),options:.atomic)
 
     let logURL = run.appendingPathComponent("console.log")
-    fm.createFile(atPath: logURL.path, contents: nil)
-    log = try FileHandle(forWritingTo: logURL)
+    log = try BoundedConsoleLog(logURL)
     process.executableURL = binary
     process.arguments = [
       "--interactive-headless", "--research-harness", "--candi-native-link", "--candi-on-demand",
@@ -451,10 +489,16 @@ final class EmulatorSession {
       guard let self = self else { return }
       self.lock.lock()
       defer { self.lock.unlock() }
-      if self.bytes < 16 * 1024 * 1024 {
-        let chunk = data.prefix(16 * 1024 * 1024 - self.bytes)
-        try? self.log.write(contentsOf: chunk)
-        self.bytes += chunk.count
+      if !self.consolePersistenceFailed {
+        do { try self.log.append(data) }
+        catch {
+          self.consolePersistenceFailed = true
+          let evidence: [String:Any] = ["schema":1,"status":"failed","cause":"console_retention_write_failure",
+            "segment_bytes":self.log.bytes,"rotations":self.log.rotations]
+          if let raw = try? JSONSerialization.data(withJSONObject:evidence) {
+            try? raw.write(to:self.run.appendingPathComponent("console-retention-error.json"),options:.atomic)
+          }
+        }
       }
       self.console.append(data)
       if self.console.count > 24000 { self.console = self.console.suffix(20000) }
