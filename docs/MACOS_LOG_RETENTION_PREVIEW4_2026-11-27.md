@@ -1,4 +1,4 @@
-# OpenSAAB 0.2.29-ecm-preview.3
+# OpenSAAB 0.2.29-ecm-preview.4
 
 This scoped diagnostic preview removes the 16 MiB Tech2 log size stop observed
 in the supplied Intel/Nano traces. The shared core retains the current

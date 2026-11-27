@@ -350,7 +350,9 @@ final class BoundedConsoleLog {
       }
       guard let handle = file else { throw ShellError.message("Console log is unavailable after a retention failure.") }
       let end = min(data.count,offset + limit - bytes)
-      try handle.write(contentsOf:data.subdata(in:offset..<end))
+      // Data slices retain their original startIndex. Offsets above count
+      // consumed bytes, so translate them before taking the next chunk.
+      try handle.write(contentsOf:data.subdata(in:(data.startIndex + offset)..<(data.startIndex + end)))
       bytes += end - offset; offset = end
     }
   }
