@@ -1,5 +1,37 @@
 # OpenSAAB T2
 
+Sorry for the delay in getting updated versions out. Thank you for the patience and useful feedback. We need renewed help testing compatible hardware and sharing clear results.
+
+**OpenSAAB is and always will be free.** Testing, useful bug reports, documentation and sharing the project all help. [Optional support on Ko-fi](https://ko-fi.com/djfremen) helps with hosting and test equipment.
+
+## Community testing previews — December 6, 2026
+
+The coordinated version is **0.2.30-preview.2**. We’re still knee-deep in building a stable macOS version and making platform workflows consistent. These are scoped previews; matching versions do not prove that every adapter works on every platform.
+
+| Platform | Release | Exact scope |
+|---|---|---|
+| Android ARM64 | [Signed APK, source and native components](https://github.com/djfremen/OpenSAAB-T2/releases/tag/v0.2.30-preview.2) | Signed upgrade from preview.40, data preservation, visible identity and four synthetic reporting suites passed in an ARM64 emulator. Existing Full bindings retained; fresh Chipsoft/MDI/Nano/MX+ and vehicle repeats pending. |
+| macOS Apple silicon / Intel | [Both DMGs, source and native components](https://github.com/djfremen/OpenSAAB-T2/releases/tag/macos-v0.2.30-preview.2) | Native packages, installed identities and signatures checked. M4 installed self/UI-binding checks passed. Native Intel, wider OS and fresh physical adapter/vehicle tests pending. Ad-hoc signed, not notarized. |
+| Windows x86_64 | [Portable ZIP, source and native components](https://github.com/djfremen/OpenSAAB-T2/releases/tag/windows-v0.2.30-preview.2) | Native embedded identity fixed; PE metadata, embedded contract and hashes checked. Windows UI/installation and physical hardware pending. Nano Full remains unavailable; no new MDI/OG enablement. |
+| Linux x86_64 | [Offline/import preview](https://github.com/djfremen/OpenSAAB-T2/releases/tag/linux-v0.2.30-preview.2) | Actual ELF CLI and isolated install/repair/uninstall/data preservation passed under emulated Linux amd64 in Docker. GUI, Full adapter workflows and physical hardware unqualified. |
+| iOS ARM64 | [Unsigned developer app and matching source](https://github.com/djfremen/OpenSAAB-T2/releases/tag/ios-v0.2.30-preview.2) | Apple Mach-O app/static core compilation only; requires Xcode and your own signing. Not App Store/TestFlight or a normal iPhone installation. Host/adapter/physical qualification pending. |
+| Android ARM32 | [Unchanged 0.1.0-headunit.17](https://github.com/djfremen/OpenSAAB-T2/releases/tag/headunit-v0.1.0-headunit.17) | Separate legacy channel; does not inherit ARM64 changes or hardware claims. |
+
+[Download instructions and checksums](https://www.opensaab.com/static/t2/download.html#current-channels) · [Testing feedback on Discord](https://discord.gg/FxnFe8vQht)
+
+Android improves MDI stage/failure and cleanup evidence, persistent reviewed-upload receipts and explicit uncertain-delivery handling. macOS makes fresh security collection reachable from Ready and improves cleanup/disconnect/session-limit diagnostics. No donor/PDM transport or security-algorithm fix is claimed. OG/K-Line, MDI2 and FTDI Nano enablement are not included.
+
+No operator password is required. Explicit consent, cancellation, internal service authentication, response validation and SSA import integrity checks remain. Unavailable Full bindings remain unavailable. No new donor ECM/PDM, programming/repair, interrupted-write recovery or cross-platform hardware qualification is claimed.
+
+Stop diagnostics before updating. Install Android over the same-key existing app; keep backups and do not uninstall first. Install versioned Mac/Windows/Linux packages alongside prior versions. Preserve old packages, firmware, settings and reports. Do not replace an app during a diagnostic session. Updates and rollback remain explicit.
+
+Where the Full binding is available, begin with connect → read ECU information → Stop → reconnect. Report the full version, OS, adapter/firmware, vehicle generation, diagnostic card/language, operation and expected versus actual result. Keep VINs, PINs, seeds, SSA files and raw logs private; review a report before sending and share its receipt ID privately.
+
+Exact production sources are pinned in each release: Android `2f6b1fbaa031896a10d30771e0e4c584dde50638`; macOS `c56a7ef99ed5a440b6f51526b7c678f23140a6e3`; Windows/Linux `5ede82c0f3a6dec7764ebdaa445de67648a0dc76`; iOS `b9e632739bd080760d1a22fcb69b48bbe0b94d1e`. Windows/Linux and iOS use curated production exports with source mappings; private Git history and raw user evidence are excluded. The default branch below remains historical Android implementation context, not the source for every new target.
+
+<details>
+<summary>Historical implementation notes and test results through October 22, 2026</summary>
+
 **Head-unit development branch:** experimental 32-bit ARM work is isolated under the explicit `headunit-arm32` build profile. It has a separate APK and release schedule. See [build targets and separation rules](docs/ANDROID_BUILD_TARGETS.md).
 
 Original diagnostic menus on Android, powered by a Rust emulator and selected USB or Bluetooth adapters.
@@ -151,3 +183,6 @@ Donations are voluntary and do not unlock features. A Google Play closed test is
 ### Adapter implementations
 
 Adapter-specific USB code is organized into [Chipsoft Pro, VCX Nano and shared transport buckets](docs/adapters/README.md). That document describes detection, initialization ownership and tested coverage.
+
+
+</details>
