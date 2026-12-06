@@ -63,7 +63,7 @@ FIELDS.update({'mdi_outcome','native_cleanup'})
 MDI_STAGES = set('adapter_identity firmware_setup handshake identifying firmware transport_loop'.split())
 MDI_CATEGORIES = set('none operator_stop mdi_discovery_timeout mdi_discovery_transport_ended mdi_firmware_setup_needed mdi_management_bootstrap_failed mdi_vin_read_failed mdi_firmware_exit mdi_transport_timeout mdi_transport_error'.split())
 FAILURE_CATEGORIES.update(MDI_CATEGORIES - {'none','operator_stop'})
-FAILURE_CATEGORIES.update('mdi_usb_config_failed mdi_interface_claim_failed mdi_rndis_failed nano_serial_disconnected nano_rx_status_frame nano_rx_flags_error nano_extended_can_id nano_session_budget nano_native_stopped'.split())
+FAILURE_CATEGORIES.update('mdi_usb_config_failed mdi_interface_claim_failed mdi_rndis_failed nano_serial_disconnected nano_rx_status_frame nano_rx_flags_error nano_extended_can_id nano_session_budget nano_native_stopped nano_rx_unverified'.split())
 def validate_native_cleanup(v):
     keys={'schema','source','cleanup_replies_ok','cleanup_replies_total','serial_closed','cleanup_confirmed','cleanup_skipped_reason'}
     if not isinstance(v,dict) or set(v)-keys or type(v.get('schema')) is not int or v['schema']!=1 or v.get('source')!='native':
