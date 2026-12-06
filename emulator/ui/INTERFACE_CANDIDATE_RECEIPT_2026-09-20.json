@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "date": "2026-09-20",
+  "scope": "Partial interface convergence, not uniform release qualification",
+  "packages": {
+    "linux-x86_64": {
+      "version": "0.2.0",
+      "artifact_path": "/Users/mini4/Downloads/OpenSAAB-Linux-0.2.0-candidate3/OpenSAAB-0.2.0-linux-x86_64.tar.gz",
+      "artifact_sha256": "9c5f5a7c892ea48575508caaa1d391a874170d39be7cb645bf161fad707e53b9",
+      "source_revision": "c66553bc8a3ececc8cab3ac6e6b93eaca88ddb81",
+      "source_dirty": false,
+      "interface_contract_sha256": "33b78765d8ad05cd644c2c6e7731ddf7bbc03bb7f754d4bd70cd8b3193adc83e",
+      "installed": true
+    },
+    "macos-arm64": {
+      "version": "0.2.2",
+      "artifact_path": "/Users/mini4/Downloads/OpenSAAB-macOS-0.2.2-candidate2/OpenSAAB-0.2.2-macos-arm64.dmg",
+      "artifact_sha256": "8ca52bfd709d8be93c1b61ee7f84fffdcca7a16018e357b3a90c3ea408408737",
+      "source_revision": "a1618d95d43a69d99283135f7fd3fbb25e0a44a2",
+      "source_dirty": false,
+      "interface_contract_sha256": "33b78765d8ad05cd644c2c6e7731ddf7bbc03bb7f754d4bd70cd8b3193adc83e",
+      "installed": true
+    },
+    "windows-x64": {
+      "version": "0.2.4",
+      "source_revision": "52a71ffee1a63e6528a5d966422c5ebbe415bc75",
+      "compiled": true,
+      "installed": false,
+      "note": "Five C# source files compile against .NET Framework 4.8; native MSI and installed UI test pending."
+    }
+  },
+  "evidence": {
+    "linux-compact.png": {
+      "path": "/Users/mini4/.local/share/opensaab/interface-candidates-20260920/linux-compact.png",
+      "sha256": "35bd305c115ed4138d9aa63454cd3a5f2725097a3b69ea233d93f32b4baac38c"
+    },
+    "linux-installer-tests.log": {
+      "path": "/Users/mini4/.local/share/opensaab/interface-candidates-20260920/linux-installer-tests.log",
+      "sha256": "174df98c0c9595f1316f5a2d3e1f2e8ad81a85dc2d7e08e5382284d2c9a21f4c"
+    },
+    "linux-ready.png": {
+      "path": "/Users/mini4/.local/share/opensaab/interface-candidates-20260920/linux-ready.png",
+      "sha256": "d31bf105896d07fc5e30f258fce3a582739662a9766f077dcb70996482162ea3"
+    },
+    "mac-compact.png": {
+      "path": "/Users/mini4/.local/share/opensaab/interface-candidates-20260920/mac-compact.png",
+      "sha256": "a2b695d64beef1eed88cc96f928bf8642e609da0c50afe380a81f3059cd324bb"
+    },
+    "mac-english-restarted.png": {
+      "path": "/Users/mini4/.local/share/opensaab/interface-candidates-20260920/mac-english-restarted.png",
+      "sha256": "663138fce69ac92f740e654f404a6be53dd3374edef977e0ebbef9637d8aa616"
+    },
+    "mac-expanded.png": {
+      "path": "/Users/mini4/.local/share/opensaab/interface-candidates-20260920/mac-expanded.png",
+      "sha256": "d3c5d31924ab6a032e0055795883a2c6906b35d4d94f911a3b46f1e8d3caa772"
+    },
+    "mac-german-wide.png": {
+      "path": "/Users/mini4/.local/share/opensaab/interface-candidates-20260920/mac-german-wide.png",
+      "sha256": "0e8f4e2a92cde411a13e4ae076630ab76e8a06492883eacb4c946080c1cb97e8"
+    },
+    "mac-keypad.png": {
+      "path": "/Users/mini4/.local/share/opensaab/interface-candidates-20260920/mac-keypad.png",
+      "sha256": "5310fc2b3df143a7e2a02307d9bb92d2c90e350b175ae434b0929c1a21d21e1c"
+    },
+    "mac-language-restored.png": {
+      "path": "/Users/mini4/.local/share/opensaab/interface-candidates-20260920/mac-language-restored.png",
+      "sha256": "b16092459780fceda74cfa40e3d167767033c6d5a0a6c4987c7658c1dfe7d7b3"
+    },
+    "mac-scrolled.png": {
+      "path": "/Users/mini4/.local/share/opensaab/interface-candidates-20260920/mac-scrolled.png",
+      "sha256": "f31ec878d2d386c4ece18fbf96c5a07891ee20badab4907f1974276b46b0bd45"
+    }
+  }
+}

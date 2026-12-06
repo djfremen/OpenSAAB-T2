@@ -11,7 +11,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyVersion("0.2.30.0")]
 [assembly: System.Reflection.AssemblyFileVersion("0.2.30.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.2.30-preview.1")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.2.30-preview.2")]
 
 static class Launcher
 {

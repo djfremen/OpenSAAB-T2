@@ -13,7 +13,7 @@ param(
 $ErrorActionPreference='Stop'
 $cohortPath=Join-Path $SourceDirectory '..\..\..\..\releases\cohort.json'
 $cohort=Get-Content -Raw -LiteralPath $cohortPath | ConvertFrom-Json
-if($cohort.version -ne '0.2.30-preview.1'){throw 'Regenerate Windows package identity for the coordinated version'}
+if($cohort.version -ne '0.2.30-preview.2'){throw 'Regenerate Windows package identity for the coordinated version'}
 $payload=[IO.Path]::GetFullPath($PayloadDirectory)
 $output=[IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Force $payload,$output | Out-Null
@@ -54,12 +54,12 @@ if(!(Test-Path -LiteralPath $openVcxDll) -or !(Test-Path -LiteralPath $openVcxHa
 $openVcxExpected=(Get-Content -LiteralPath $openVcxHashFile -Raw).Trim()
 if($openVcxExpected -notmatch '\A[0-9a-fA-F]{64}\z' -or
    (Get-FileHash -LiteralPath $openVcxDll -Algorithm SHA256).Hash -ine $openVcxExpected){throw 'OpenVCX32 provider hash mismatch'}
-@{version='0.2.30-preview.1';architecture='x86_64';program_name='OpenSAAB 0.2.30-preview.1 x86_64';release_channel=$ReleaseChannel;security_access_mode='no_operator_password';interface_contract_sha256=(Get-FileHash -LiteralPath $interface -Algorithm SHA256).Hash.ToLower();firmware_catalog_sha256=(Get-FileHash -LiteralPath $catalog -Algorithm SHA256).Hash.ToLower();bluetooth_workflow='0.1.3';connection_worker_sha256=(Get-FileHash -LiteralPath "$payload\opensaab-connection.exe").Hash.ToLower();nano_provider='OpenVCX32-private-normal-DH';nano_provider_sha256=$openVcxExpected.ToLower();nano_firmware_transport_qualified=$false} | ConvertTo-Json | Set-Content -Encoding UTF8 "$output\interface-provenance.json"
+@{version='0.2.30-preview.2';architecture='x86_64';program_name='OpenSAAB 0.2.30-preview.2 x86_64';release_channel=$ReleaseChannel;security_access_mode='no_operator_password';interface_contract_sha256=(Get-FileHash -LiteralPath $interface -Algorithm SHA256).Hash.ToLower();firmware_catalog_sha256=(Get-FileHash -LiteralPath $catalog -Algorithm SHA256).Hash.ToLower();bluetooth_workflow='0.1.3';connection_worker_sha256=(Get-FileHash -LiteralPath "$payload\opensaab-connection.exe").Hash.ToLower();nano_provider='OpenVCX32-private-normal-DH';nano_provider_sha256=$openVcxExpected.ToLower();nano_firmware_transport_qualified=$false} | ConvertTo-Json | Set-Content -Encoding UTF8 "$output\interface-provenance.json"
 Copy-Item -LiteralPath "$output\interface-provenance.json" -Destination "$payload\interface-provenance.json" -Force
 
 $files=@(
  @('PreviewSecurityPolicy','interface-provenance.json','INSTALLDIR'),
- @('Launcher','OpenSAAB-0.2.30-preview.1-windows-x86_64.exe','INSTALLDIR'), @('LauncherConfig','OpenSAAB-0.2.30-preview.1-windows-x86_64.exe.config','INSTALLDIR'), @('Connection','opensaab-connection.exe','INSTALLDIR'), @('Emulator','tech2-emu.exe','INSTALLDIR'), @('Reports','opensaab-reports.exe','INSTALLDIR'), @('Security','opensaab-security.exe','INSTALLDIR'), @('ChipsoftProbe','chipsoft-probe.exe','INSTALLDIR'),
+ @('Launcher','OpenSAAB-0.2.30-preview.2-windows-x86_64.exe','INSTALLDIR'), @('LauncherConfig','OpenSAAB-0.2.30-preview.2-windows-x86_64.exe.config','INSTALLDIR'), @('Connection','opensaab-connection.exe','INSTALLDIR'), @('Emulator','tech2-emu.exe','INSTALLDIR'), @('Reports','opensaab-reports.exe','INSTALLDIR'), @('Security','opensaab-security.exe','INSTALLDIR'), @('ChipsoftProbe','chipsoft-probe.exe','INSTALLDIR'),
  @('NanoBridge','vcx-native-bridge.exe','INSTALLDIR'), @('ChipsoftBridge','chipsoft-native-bridge.exe','INSTALLDIR'), @('ChipsoftVin','chipsoft-vin.exe','INSTALLDIR'),
  @('ProbeWatchdog','adapter-tools\invoke_vcx_t8_vin.ps1','AdapterDirectory'), @('ChipsoftIdentity','adapter-tools\read_t8_identity.ps1','AdapterDirectory'),
  @('ChipsoftDtc','adapter-tools\read_t8_dtc.ps1','AdapterDirectory'), @('NanoIdentity','adapter-tools\vcx_t8_vin.ps1','AdapterDirectory'), @('VcRuntime','vcruntime140.dll','INSTALLDIR'),
@@ -123,7 +123,7 @@ $xml.ToString() | Set-Content -Encoding UTF8 "$output\Payload.wxs"
 $license=Get-Content -LiteralPath "$payload\LICENSE" -Raw
 $rtf=$license.Replace('\','\\').Replace('{','\{').Replace('}','\}').Replace("`r",'').Replace("`n",'\par ')
 ('{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\f0\fs18 '+$rtf+'}') | Set-Content -Encoding ASCII "$payload\license.rtf"
-& $WixExecutable build -arch x64 -ext WixToolset.UI.wixext -d "PayloadDir=$payload" -out "$output\OpenSAAB-0.2.30-preview.1-windows-x86_64.msi" "$SourceDirectory\Product.wxs" "$output\Payload.wxs"
+& $WixExecutable build -arch x64 -ext WixToolset.UI.wixext -d "PayloadDir=$payload" -out "$output\OpenSAAB-0.2.30-preview.2-windows-x86_64.msi" "$SourceDirectory\Product.wxs" "$output\Payload.wxs"
 if($LASTEXITCODE -ne 0){throw 'MSI build failed'}
 $manifest | ConvertTo-Json | Set-Content -Encoding UTF8 "$output\payload-manifest.json"
-Get-FileHash "$output\OpenSAAB-0.2.30-preview.1-windows-x86_64.msi"
+Get-FileHash "$output\OpenSAAB-0.2.30-preview.2-windows-x86_64.msi"

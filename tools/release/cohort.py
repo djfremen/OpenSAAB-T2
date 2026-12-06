@@ -43,6 +43,9 @@ def validate_sources(root, value, target=None):
     def need(ok, message):
         if not ok:
             errors.append(message)
+    core_identity = root / 'emulator/ui/recovered-core-identity.json'
+    if core_identity.exists() and (target is None or target in ('windows-x64', 'linux-x86_64')):
+        need(json.loads(core_identity.read_text()).get('version') == version, 'Native engine packaged identity differs from product version')
     android = root / 'android/tech2-app/preview-build.json'
     if android.exists() and (target is None or target.startswith('android-')):
         spec = json.loads(android.read_text())
@@ -88,9 +91,7 @@ def native_matches(path, platform, architecture):
         offset = int.from_bytes(data[60:64], 'little')
         return (data[offset:offset+4] == b'PE\0\0' and
                 int.from_bytes(data[offset+4:offset+6], 'little') == {'x86_64':0x8664, 'x86':0x14c}.get(architecture))
-    if platform == 'ios':
-        if not data.startswith(b'!<arch>\n'):
-            return False
+    if platform == 'ios' and data.startswith(b'!<arch>\n'):
         offset = 8
         while offset+60 <= len(data):
             try:
@@ -186,6 +187,13 @@ def validate_receipts(value, records, qualify=False, artifacts=None):
                 evidence_file(result, target + ' ' + adapter + ' ' + scenario)
     # Same fixture identity/profile, firmware and language are required for comparison.
     if qualify:
+        for workflow in ('security_rules', 'support_reports', 'adapter_translation'):
+            sources = [records.get(t, {}).get('shared_workflow_sources', {}).get(workflow) for t in value['targets']]
+            for target, source in zip(value['targets'], sources):
+                evidence_file(source, target + ' shared ' + workflow)
+            fingerprints = [source.get('evidence_sha256') if isinstance(source, dict) else None for source in sources]
+            if any(not re.fullmatch('[0-9a-f]{64}', str(h)) for h in fingerprints) or len(set(fingerprints)) != 1:
+                errors.append(workflow + ': shared implementation source is missing or differs across platforms')
         for adapter in value['required_adapters']:
             contexts = [records.get(t, {}).get('adapters', {}).get(adapter, {}).get('comparison_context') for t in value['targets']]
             if any(not isinstance(c, dict) or not all(c.get(k) for k in ('fixture_id', 'adapter_firmware', 'diagnostic_firmware', 'language', 'operation_scope')) for c in contexts):
