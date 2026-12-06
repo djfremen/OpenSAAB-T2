@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 SOURCES = HERE / "shared"
 EMULATOR = HERE.parents[1]
 ROOT = EMULATOR.parent
-VERSION = "0.2.29-ecm-preview.6"
+VERSION = json.loads((ROOT / 'releases/cohort.json').read_text())['version']
 TARGETS = {"arm64": "aarch64-apple-darwin", "x86_64": "x86_64-apple-darwin"}
 
 def run(*args, **kwargs):
@@ -55,6 +55,10 @@ def main():
     parser.add_argument("--without-support", action="store_true", help="Explicit import-only package; not the standard setup profile")
     parser.add_argument("--source-commit", help="Pinned predecessor revision for the private non-Git source snapshot")
     options = parser.parse_args()
+    sys.path.insert(0, str(ROOT / 'tools/release'))
+    from cohort import load, validate_sources
+    problems = validate_sources(ROOT, load(ROOT), 'macos-'+options.arch)
+    if problems: raise ValueError('; '.join(problems))
     VERSION = options.version
     bundle_version = options.bundle_version or numeric_bundle_version(VERSION)
     if not re.fullmatch(r"[0-9]{1,4}(?:\.[0-9]{1,2}){0,2}", bundle_version):
@@ -182,7 +186,7 @@ def main():
             if not options.source_commit or len(options.source_commit) != 40 or any(c not in "0123456789abcdef" for c in options.source_commit):
                 raise SystemExit("Private snapshot packaging requires --source-commit with the pinned predecessor SHA")
             commit, dirty, source_shape = options.source_commit, True, "private_modified_frozen_snapshot"
-        provenance = dict(bundle_version=bundle_version, release_channel=options.release_channel, security_access_mode="no_operator_password", security_access={"policy":"security-access-password-1","mode":"no_operator_password"}, installed_program_name=artifact_name+".app", program_display_name=display_name, version=VERSION, platform="macos", architecture=architecture, source_commit=commit,
+        provenance = dict(cohort_sha256=digest(ROOT / 'releases/cohort.json'), bundle_version=bundle_version, release_channel=options.release_channel, security_access_mode="no_operator_password", security_access={"policy":"security-access-password-1","mode":"no_operator_password"}, installed_program_name=artifact_name+".app", program_display_name=display_name, version=VERSION, platform="macos", architecture=architecture, source_commit=commit,
             source_dirty=dirty, firmware_included=bool(support_inputs), diagnostic_card_included=False,
             support_profile="android-approved" if support_inputs else "import-only",
             support_files=support if support_inputs else {}, signing="ad-hoc; not notarized",

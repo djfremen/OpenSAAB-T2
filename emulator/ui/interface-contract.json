@@ -593,7 +593,7 @@
     }
   },
   "report_review": {
-    "version": 1,
+    "version": 2,
     "review_required": true,
     "automatic_upload": false,
     "consent_label": "I reviewed this report and agree to private upload",
@@ -601,10 +601,15 @@
     "body_identity": "Saved artifact ID and SHA-256 of the exact uploaded UTF-8 JSON bytes; ZIP is an export envelope only.",
     "restoration": "Restore the exact reviewed artifact. Changed/missing files are an explicit error; never regenerate or substitute the newest report.",
     "consent_lifetime": "Affirmative consent may survive configuration rotation only while the same open artifact ID/hash remains in a host-scoped ViewModel. Reset after dismissal, new preparation and process loss. Never persist affirmative consent.",
-    "confirmed_delivery": "On a newly confirmed upload with a durable artifact-bound receipt, dismiss review and return to the prior screen. Retain the receipt locally. Reopening a sent report displays Already sent and hides/disables Send and consent. If delivery cannot be confirmed or persisted, retain the review and explain the retry or receipt-preservation action. Legacy unbound receipts remain unknown.",
-    "uncertain_delivery": "Retain exact bytes and require explicit retry; local receipt binding does not establish server deduplication.",
+    "confirmed_delivery": "On a newly confirmed upload with a durable artifact-bound receipt, dismiss review and show a persistent selectable receipt with Copy receipt and Done. Keep it visible through rotation until Done. Reopening a sent report displays Already sent and hides/disables Send and consent. Receipt storage failure stays explicit; legacy unbound receipts remain unknown.",
+    "uncertain_delivery": "Use Receipt unconfirmed when a request may have reached intake but its receipt is unavailable. Retain the exact artifact and require explicit retry with consent; no automatic retry, no claim of rejection or server deduplication.",
     "active_reporting": "Target: report dialog over the existing session host, deliberately gate guest input and collect a bounded session snapshot without report-induced pause/resume. Android first pass retains the active-report guard until the shared collector schema is qualified.",
-    "collector": "Shared Rust collector/artifact/receipt/description engine is the migration target. Java retained only for the bounded first Android pass with immutable JSON restoration."
+    "collector": "Shared Rust collector/artifact/receipt/description engine is the migration target. Java retained only for the bounded first Android pass with immutable JSON restoration.",
+    "failure_states": {
+      "definite_rejection": "Use only when transmission was not attempted or an explicit non-accepting response is known.",
+      "uncertain": "Timeout, connection loss after attempted transmission, ambiguous server response or missing/invalid receipt does not establish rejection.",
+      "receipt_scope": "Confirms intake receipt only; not email inbox delivery, deduplication, ECU authorization or a repaired vehicle workflow."
+    }
   },
   "session_end": {
     "scope": [
@@ -1526,5 +1531,12 @@
     "failed_probe": "Display sanitized bounded original failure before applying successful-discovery request-count checks. Zero writes on a failed socket open must not mask Bluetooth connect timed out.",
     "success": "Exactly one request, fresh VIN and confirmed cleanup or explicit handoff remain mandatory.",
     "adoption": "Shared candidate workflow source; other installed targets need independent binding/build/installed/physical verification."
+  },
+  "mdi_reporting_evidence": {
+    "version": 1,
+    "session_root": "Correlate mdi-sessions/<uuid> with its native child. Keep health, binding and host outcome at the root; resolve firmware outputs at native/.",
+    "outcome": "Fixed stage/category and bounded launch/discovery/child-exit facts only. Pre-firmware failures must not fabricate a firmware exit.",
+    "cleanup": "Host transport release and native/protocol cleanup remain separate observations. Unknown stays unknown.",
+    "privacy": "Fixed labels, enums, booleans, bounded counts only; no raw workflow error, native output, contact, VIN, serial or other identifier in summaries."
   }
 }
