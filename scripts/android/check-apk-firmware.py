@@ -123,7 +123,9 @@ def check(path, allow_bundled_support=False, profile_name='arm64', connection_co
                 continue
             if name == 'assets/interface-contract.json':
                 expected = Path(__file__).resolve().parents[2] / 'android/tech2-app/interface-contract.json'
-                if info.file_size > 128*1024 or apk.read(name) != expected.read_bytes():
+                # The current common contract is 137 KiB; keep a bounded 192 KiB limit
+                # while requiring byte-for-byte equality with matching source.
+                if info.file_size > 192*1024 or apk.read(name) != expected.read_bytes():
                     raise ValueError('Packaged interface contract differs from matching source')
                 continue
             if name in mdi_pins:
