@@ -1,0 +1,154 @@
+{
+  "schema": 1,
+  "android_reference": "a800c6854ae362378c702313e02c6a4634d2325b",
+  "entries": [
+    {
+      "id": "tech2win_card_saab_nao_v9.250_en",
+      "label": "SAAB NAO \u00b7 9.250 \u00b7 English (default)",
+      "download_bytes": 2180580,
+      "zip_sha256": "78ac134d2fce4be2ed859da04dcac8a16dc0e16a07f303ab316a9075d54114cc",
+      "image_sha256": "f5bf579cedc878bb62a8829367fd90c002499fe5fb4cf608b9bba145d174291a",
+      "language": "en",
+      "runnable": true,
+      "url": "https://raw.githubusercontent.com/tech2wiki/tech2wiki-website/main/assets/binfiles/tech2win_card_saab_nao_v9.250_en.zip"
+    },
+    {
+      "id": "tech2win_card_saab_v148.000_en",
+      "label": "SAAB \u00b7 148.000 \u00b7 English",
+      "download_bytes": 2180576,
+      "zip_sha256": "62b458902a406e9ed6dd30ca408a4a496b40110293cae01739678ec61a4e6118",
+      "image_sha256": "e2c4304323d456af3516cea081c4a324448b47f9986328cecf10672ae6c2d4e1",
+      "language": "en",
+      "runnable": true,
+      "url": "https://raw.githubusercontent.com/tech2wiki/tech2wiki-website/main/assets/binfiles/tech2win_card_saab_v148.000_en.zip"
+    },
+    {
+      "id": "tech2_card_saab_v148.000_de",
+      "label": "SAAB \u00b7 148.000 \u00b7 Deutsch",
+      "download_bytes": 2421960,
+      "zip_sha256": "92f9b275a1801f4ea333e0064f9b7868906d1d58155d9b031d980f0927745cc4",
+      "image_sha256": "ffd34179ddbfcb96580a83dd1b4f02cce68519f4b1f9d75ebedadbd8d40019cd",
+      "language": "de",
+      "runnable": true,
+      "url": "https://raw.githubusercontent.com/tech2wiki/tech2wiki-website/main/assets/binfiles/tech2_card_saab_v148.000_de.zip"
+    },
+    {
+      "id": "tech2_card_saab_v148.000_es",
+      "label": "SAAB \u00b7 148.000 \u00b7 Espa\u00f1ol",
+      "download_bytes": 2470773,
+      "zip_sha256": "aecdc0969eb2151dc054776208ce2b683504cc8ec8679c434266f44fb3a22553",
+      "image_sha256": "b636a46227b53c32b8812521d76af97f9af01044ad6be0d165e1b7e0938dc7c5",
+      "language": "es",
+      "runnable": true,
+      "url": "https://raw.githubusercontent.com/tech2wiki/tech2wiki-website/main/assets/binfiles/tech2_card_saab_v148.000_es.zip"
+    },
+    {
+      "id": "tech2_card_saab_v148.000_fi",
+      "label": "SAAB \u00b7 148.000 \u00b7 Suomi",
+      "download_bytes": 2436613,
+      "zip_sha256": "140fd50c04c1dfa6d594ccbe8d7eb669ee048729db58c781718ff7c185ccf689",
+      "image_sha256": "945c52147639676389911a3c66b98b4da302693ebc2db421d79c87452b53108f",
+      "language": "fi",
+      "runnable": true,
+      "url": "https://raw.githubusercontent.com/tech2wiki/tech2wiki-website/main/assets/binfiles/tech2_card_saab_v148.000_fi.zip"
+    },
+    {
+      "id": "tech2_card_saab_v148.000_fr",
+      "label": "SAAB \u00b7 148.000 \u00b7 Fran\u00e7ais",
+      "download_bytes": 2467231,
+      "zip_sha256": "fb7a3cbda93782ad380df5f92ec40d7b4d303bf1a13a156a8a46d5a00f04caad",
+      "image_sha256": "dea8abb0c25525577c93de7207545a9c463666859b35b8f44c47d458cd5dcefe",
+      "language": "fr",
+      "runnable": true,
+      "url": "https://raw.githubusercontent.com/tech2wiki/tech2wiki-website/main/assets/binfiles/tech2_card_saab_v148.000_fr.zip"
+    },
+    {
+      "id": "tech2_card_saab_v148.000_it",
+      "label": "SAAB \u00b7 148.000 \u00b7 Italiano",
+      "download_bytes": 2440417,
+      "zip_sha256": "e7acb807ef8e91c15ad3149116e5b2f6a9b96096fe1de55578271992c3a4860a",
+      "image_sha256": "963b8eacc01a69b9da3e86dc4f520114202b25579a3d507fc489f345592ecf8e",
+      "language": "it",
+      "runnable": true,
+      "url": "https://raw.githubusercontent.com/tech2wiki/tech2wiki-website/main/assets/binfiles/tech2_card_saab_v148.000_it.zip"
+    },
+    {
+      "id": "tech2_card_saab_v148.000_nl",
+      "label": "SAAB \u00b7 148.000 \u00b7 Nederlands",
+      "download_bytes": 2438545,
+      "zip_sha256": "b4a2c76100dfaa835dc4d333f35f5ebc8a8ac4e09b52274ef227e3ec1ebaf903",
+      "image_sha256": "add31f4f216871f413ab11c8802e4c95d7911011d567ae0d076702696826ef05",
+      "language": "nl",
+      "runnable": true,
+      "url": "https://raw.githubusercontent.com/tech2wiki/tech2wiki-website/main/assets/binfiles/tech2_card_saab_v148.000_nl.zip"
+    },
+    {
+      "id": "tech2_card_saab_v148.000_ru",
+      "label": "SAAB \u00b7 148.000 \u00b7 \u0420\u0443\u0441\u0441\u043a\u0438\u0439",
+      "download_bytes": 2487961,
+      "zip_sha256": "62df666677a08e0fe5d3313ccaddced25b9c0bf47f0a69adfedafb494a4fad6e",
+      "image_sha256": "abeed479be92ccf86d30d177116c4ebef7303c9315fa8d31c566d58a733dcf0a",
+      "language": "ru",
+      "runnable": true,
+      "url": "https://raw.githubusercontent.com/tech2wiki/tech2wiki-website/main/assets/binfiles/tech2_card_saab_v148.000_ru.zip"
+    },
+    {
+      "id": "tech2_card_saab_v148.000_se",
+      "label": "SAAB \u00b7 148.000 \u00b7 Svenska",
+      "download_bytes": 2425091,
+      "zip_sha256": "9122100602493f59b9f107e4f380f314445b8dc97fcd48beb7669d9dca924a54",
+      "image_sha256": "3af7891734a44a614ffdce2069756cf1ce9add3df13e65c903654fb38c684908",
+      "language": "se",
+      "runnable": true,
+      "url": "https://raw.githubusercontent.com/tech2wiki/tech2wiki-website/main/assets/binfiles/tech2_card_saab_v148.000_se.zip"
+    },
+    {
+      "id": "tech2win_card_saab_v140.500_ru",
+      "label": "SAAB \u00b7 140.500 \u00b7 Russian (download only)",
+      "download_bytes": 2154534,
+      "zip_sha256": "e71b3faad62f3a84b6cedb3cbbc604d33a0e055049f2d43dd31a936509c26e3c",
+      "image_sha256": "5b80a577eb87434548c784e24aaefb80f4f80f9d6482ea6f37efb2e15a50ca9a",
+      "language": "ru",
+      "runnable": false,
+      "url": "https://raw.githubusercontent.com/tech2wiki/tech2wiki-website/main/assets/binfiles/tech2win_card_saab_v140.500_ru.zip"
+    }
+  ],
+  "languages": [
+    {
+      "code": "en",
+      "name": "English"
+    },
+    {
+      "code": "de",
+      "name": "Deutsch"
+    },
+    {
+      "code": "es",
+      "name": "Espa\u00f1ol"
+    },
+    {
+      "code": "fi",
+      "name": "Suomi"
+    },
+    {
+      "code": "fr",
+      "name": "Fran\u00e7ais"
+    },
+    {
+      "code": "it",
+      "name": "Italiano"
+    },
+    {
+      "code": "nl",
+      "name": "Nederlands"
+    },
+    {
+      "code": "ru",
+      "name": "\u0420\u0443\u0441\u0441\u043a\u0438\u0439"
+    },
+    {
+      "code": "se",
+      "name": "Svenska"
+    }
+  ]
+}
