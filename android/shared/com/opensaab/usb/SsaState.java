@@ -7,7 +7,7 @@ import java.io.*;
 public enum SsaState {
     INIT_AUTH("[INIT_AUTH]", "Security data cleared. Collect fresh data from the vehicle.", 0xff9ed8ff),
     PRE_AUTH("[PRE-AUTH]", "Vehicle data collected. Security response has not been written.", 0xffffd77c),
-    POST_AUTH("[POST-AUTH]", "Processed security data is present. Continue in the firmware.", 0xff9fe0b5),
+    POST_AUTH("[POST-AUTH]", "Processed SSA data is loaded on the card. Live vehicle acceptance has not been verified. Continue in the firmware.", 0xff9fe0b5),
     INVALID("[INVALID]", "Security data does not match a recognized state.", 0xffffb59a),
     UNAVAILABLE("[N/A]", "No readable security data yet.", 0xffbdcbd8);
     public final String label, explanation; public final int color;

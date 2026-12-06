@@ -84,7 +84,7 @@ public final class SecurityAccessStatus {
             (data.containsKey("failed_utc")?"\nStopped: "+time("failed_utc"):"")+
             "\nProvider: "+data.getProperty("provider","not recorded")+(id.isEmpty()?"":"\nRequest: "+id)+
             (imported()&&!cardMatches?"\n\nCard has changed since this import.":"")+
-            (imported()&&cardMatches?"\n\nSecurity data is loaded. Continue your task in the firmware.":"")+
+            (imported()&&cardMatches?"\n\nProcessed SSA data is loaded on the card. Live vehicle acceptance has not been verified. Continue your task in the firmware.":"")+
             (imported()?"\n\n"+ageDetails(cardMatches,Instant.now()):"");
     }
     public void save(File file)throws Exception{
