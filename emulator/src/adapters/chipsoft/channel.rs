@@ -1,21 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Chipsoft raw channel wire contract, derived from OEM DLL and USBPcap.
+pub use super::init::{disconnect, setup, terminate, PROTOCOLS};
+pub use super::protocol::{command, words};
 use crate::{
+    adapters::chipsoft::protocol::{Decoder, Frame},
     adapters::common::usb::UsbTransport,
-    chipsoft::{Decoder, Frame},
 };
 use std::time::{Duration, Instant};
-pub fn command(opcode: u16, payload: Vec<u8>) -> Frame {
-    Frame {
-        opcode,
-        status: 0,
-        payload,
-    }
-}
-pub fn words(values: &[u32]) -> Vec<u8> {
-    values.iter().flat_map(|x| x.to_le_bytes()).collect()
-}
-pub const PROTOCOLS: [u32; 2] = [5, 0x8008];
 /// Packed OEM message: timeout, protocol, token, u16 size, u32 flags,
 /// u16 status, big-endian CAN id, untouched original data (including PCI).
 pub fn transmit(
@@ -26,33 +17,15 @@ pub fn transmit(
     let protocol = PROTOCOLS[route.channel as usize];
     let mut p = words(&[50, protocol, 0]);
     p.extend(((4 + tx.frame.data.len()) as u16).to_le_bytes());
-    p.extend(route.j2534_flags.to_le_bytes());
+    let flags: u32 = match route.mode {
+        crate::can_adapter::ElectricalMode::Data => 0,
+        crate::can_adapter::ElectricalMode::SingleWireWake => 0x400,
+    };
+    p.extend(flags.to_le_bytes());
     p.extend([0; 2]);
     p.extend(tx.frame.id.to_be_bytes());
     p.extend(&tx.frame.data);
     Ok(command(0xf, p))
-}
-pub fn setup(protocol: u32) -> Result<Vec<Frame>, String> {
-    let baud = match protocol {
-        5 => 500000,
-        0x8008 => 33333,
-        _ => return Err("Unsupported raw protocol".into()),
-    };
-    let mut out = vec![command(4, words(&[protocol, 0, baud]))];
-    if protocol == 0x8008 {
-        out.push(command(0xb, words(&[protocol, 0x8001, 0x0100])));
-    }
-    let mut filter = words(&[protocol, 1]);
-    for n in 0..3 {
-        filter.extend([0; 12]);
-        filter.push(if n == 2 { 0 } else { 4 });
-        filter.extend(protocol.to_le_bytes());
-        filter.extend([0; 4]);
-    }
-    out.push(command(0x17, filter));
-    // J2534 CLEAR_RX_BUFFER. Historical ARM_CHANNEL label was misleading.
-    out.push(command(0x12, words(&[protocol])));
-    Ok(out)
 }
 #[derive(Debug, PartialEq, Eq)]
 pub struct RawCan {

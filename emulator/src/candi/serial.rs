@@ -19,6 +19,7 @@ pub(crate) struct Serial {
 }
 
 impl Serial {
+    pub(crate) fn input_idle(&self) -> bool { self.input.is_empty() }
     pub fn queue(&mut self, bytes: &[u8]) -> Result<(), String> {
         if self.input.len() + bytes.len() + 1 > 4096 {
             return Err("CANdi virtual serial input queue is full".into());

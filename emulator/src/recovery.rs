@@ -25,7 +25,7 @@ pub fn unavailable_reason(screen: &str) -> Option<&'static str> {
     }
     let lower = screen.to_ascii_lowercase();
     if lower.contains("checking") && lower.contains("working") {
-        Some("The original firmware's adapter link is not connected. Host-side Nano/J2534 reads are separate. Return to the previous menu, restart, or quit.")
+        Some("The original firmware is waiting for vehicle input or a firmware check to complete. Key-position input may be missing. This screen does not establish an adapter disconnect. Return to the previous menu, restart, or quit.")
     } else if [
         "program not found",
         "no program found",
@@ -39,6 +39,17 @@ pub fn unavailable_reason(screen: &str) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// A live/deferred firmware check must not trigger offline automatic rollback.
+pub fn automatic_reason(bus: &crate::bus::Tech2Bus, live: bool) -> Option<&'static str> {
+    let screen=bus.screen_text();
+    let lower=screen.to_ascii_lowercase();
+    if lower.contains("checking") && lower.contains("working")
+        && (live || bus.pending_candi.is_some() || bus.candi_link.as_ref().is_some_and(|l|l.has_live_clock() && l.connected())) {
+        return guest_link_error(&screen);
+    }
+    unavailable_reason(&screen)
 }
 
 /// Only capture interactive menus, never a splash or an in-progress operation.

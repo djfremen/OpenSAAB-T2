@@ -22,6 +22,7 @@ sealed partial class SessionWindow
     async Task BluetoothRead(string mode)
     {
         if(busy || Running)return;
+        if(mode=="startup" && this.mode!=ChipsoftSessionMode.ReadOnly){status.Text="Full session is unavailable for Bluetooth in this Windows preview. Choose Read-only on the main screen. No connection was opened.";return;}
         if(mode=="startup" && firmware.Missing()!="") {FirmwareDialog();return;}
         adapter=null;vin="";engineCodes="";ClearBluetoothVehicle();vehicle.Text="No current vehicle identity · Connect for a fresh VIN";
         SetBusy(true);

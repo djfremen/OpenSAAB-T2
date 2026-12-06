@@ -119,19 +119,22 @@ pub enum J2534Adapter {
     #[default]
     Nano,
     ChipsoftPro,
+    Mdi,
 }
 impl J2534Adapter {
     pub fn parse(value: &str) -> Result<Self, String> {
         match value {
             "nano" => Ok(Self::Nano),
             "chipsoft-pro" => Ok(Self::ChipsoftPro),
-            _ => Err("J2534 adapter must be nano or chipsoft-pro".into()),
+            "mdi" => Ok(Self::Mdi),
+            _ => Err("J2534 adapter must be nano, chipsoft-pro or mdi".into()),
         }
     }
     pub fn name(self) -> &'static str {
         match self {
             Self::Nano => "nano",
             Self::ChipsoftPro => "chipsoft-pro",
+            Self::Mdi => "mdi",
         }
     }
 }
@@ -219,6 +222,7 @@ impl Connection {
         adapter: J2534Adapter,
         seatbelt_audible: bool,
     ) -> Result<Command, String> {
+        if adapter==J2534Adapter::Mdi && (seed_reads || seatbelt_audible) {return Err("MDI raw bridge supports read-only firmware traffic".into());}
         if seatbelt_audible && (seed_reads || adapter != J2534Adapter::ChipsoftPro) {
             return Err("Seatbelt mode cannot combine seed mode or another adapter".into());
         }
@@ -229,9 +233,15 @@ impl Connection {
             let helper = directory.join(match adapter {
                 J2534Adapter::Nano => "vcx-native-bridge.exe",
                 J2534Adapter::ChipsoftPro => "chipsoft-native-bridge.exe",
+                J2534Adapter::Mdi => "mdi-driver-worker.exe",
             });
             if !helper.is_file() { return Err(format!("Missing native driver helper: {}", helper.display())); }
-            return Ok(local_bridge_command(&helper, port, seed_reads, seatbelt_audible));
+            #[allow(unused_mut)]
+            let mut command=if adapter==J2534Adapter::Mdi {
+                let mut c=Command::new(&helper);c.args(["--bridge","--port",&port.to_string()]);c
+            }else{local_bridge_command(&helper, port, seed_reads, seatbelt_audible)};
+            #[cfg(windows)] {use std::os::windows::process::CommandExt;command.creation_flags(0x08000000);}
+            return Ok(command);
         }
         let base = self.ssh_command()?;
         let args: Vec<_> = base.get_args().collect();
@@ -244,6 +254,7 @@ impl Connection {
         command.arg(match adapter {
             J2534Adapter::Nano => r#""%USERPROFILE%\vcx-native-bridge.exe""#,
             J2534Adapter::ChipsoftPro => r#""%USERPROFILE%\chipsoft-native-bridge.exe""#,
+            J2534Adapter::Mdi => r#""%USERPROFILE%\mdi-driver-worker.exe" --bridge --port 35672"#,
         });
         if seatbelt_audible {
             command.arg("--seatbelt-audible");

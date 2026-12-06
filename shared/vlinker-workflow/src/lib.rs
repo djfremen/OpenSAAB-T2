@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 pub mod adapter_identity;
+pub mod adapters;
 pub mod connection_startup;
 pub mod ownership;
 pub mod reports;

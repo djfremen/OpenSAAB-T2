@@ -6,7 +6,7 @@ mod artifacts;
 mod bus;
 mod candi;
 mod communication;
-mod config;
+use tech2_emu::config;
 #[cfg(feature = "gui")]
 pub mod controls;
 #[cfg(feature = "gui")]
@@ -42,6 +42,7 @@ use options::Options;
 use std::env;
 use std::path::Path;
 
+mod psos;
 mod guest;
 pub use guest::{service_interrupt, step_guest};
 use guest::BOOT_TRACE;
@@ -375,6 +376,9 @@ pub fn run_headless(
                             break;
                         }
                         bus.trace_event("native_operator_key", &format!("encoder={code:#04x}"));
+                        if let Some(harness) = &mut harness {
+                            harness.operator_input(insns, splash_ready || bus.guest_splash_reached());
+                        }
                         if code == bus::KEY_EXIT {
                             bus.exit_key();
                         } else {
@@ -460,7 +464,11 @@ pub fn run_headless(
                 }
             }
             if let Some(harness) = &mut harness {
-                match harness.observe(&bus.screen_text(), insns) {
+                match harness.observe_verified(
+                    &bus.screen_text(),
+                    insns,
+                    bus.guest_splash_reached(),
+                ) {
                     Err(reason) => {
                         stop = reason;
                         break;
@@ -562,9 +570,10 @@ pub fn run_headless(
 
 fn main() -> std::process::ExitCode {
     let _performance = performance::start();
+    let mut retained_storage = None;
     let mut attempt = 0;
     loop {
-        match run(attempt) {
+        match run(attempt, &mut retained_storage) {
             Ok((_, true)) => {
                 attempt += 1;
             }
@@ -601,7 +610,7 @@ fn desktop_requested() -> bool {
     Options::parse(args, |key| env::var(key).ok()).is_ok_and(|opts| !opts.headless && !opts.help)
 }
 
-fn run(attempt: u64) -> Result<(u8, bool), (u8, String)> {
+fn run(attempt: u64, retained: &mut Option<(tech2_emu::capture::CaptureStorage, tech2_emu::psos_files::PsosFiles)>) -> Result<(u8, bool), (u8, String)> {
     let args: Vec<String> = env::args_os()
         .skip(1)
         .map(|a| {
@@ -609,9 +618,21 @@ fn run(attempt: u64) -> Result<(u8, bool), (u8, String)> {
                 .map_err(|_| (2, "arguments must be valid UTF-8".into()))
         })
         .collect::<Result<_, _>>()?;
+    if args.iter().any(|a| a == "--version") {
+        println!("{} ({}-{})",tech2_emu::product_identity::display_name(),std::env::consts::OS,tech2_emu::product_identity::architecture());
+        return Ok((0,false));
+    }
     // Help remains usable even when the environment contains bad settings.
     if args.iter().any(|a| a == "--help" || a == "-help") {
         println!("{}", options::HELP);
+        return Ok((0, false));
+    }
+    // Host VIN discovery is distinct from raw original-firmware CAN traffic.
+    // The exact same emulator executable owns the bounded Rust x86 MDI worker.
+    if args.iter().any(|a| a == "--mdi-vin") {
+        let directory = tech2_emu::adapters::mdi::worker::parse_cli(&args).map_err(|e| (2, e))?;
+        let report = tech2_emu::adapters::mdi::worker::run(&directory).map_err(|e| (1, e))?;
+        println!("MDI_VIN_RESULT={report}");
         return Ok((0, false));
     }
     let mut opts = Options::parse(args, |key| env::var(key).ok()).map_err(|e| (2, e))?;
@@ -691,11 +712,23 @@ fn run(attempt: u64) -> Result<(u8, bool), (u8, String)> {
             .exists()
             .then(|| "tech2win.conf".into())
     });
-    let cfg = if let Some(path) = &conf_path {
+    let mut cfg = if let Some(path) = &conf_path {
         Tech2WinConfig::load(path).map_err(|e| (2, e))?
     } else {
         Tech2WinConfig::default()
     };
+    if !opts.config_edits.is_empty() { cfg = cfg.edited(&opts.config_edits).map_err(|e| (2,e))?; }
+    if let Some(path) = &opts.save_config {
+        let result = cfg.save_checked(path).map_err(|e| (4,e))?;
+        println!("CONFIG_SAVE: written={} backup={:?}", result.written, result.backup_path);
+    }
+    if opts.config_check || opts.save_config.is_some() {
+        cfg.print_banner();
+        return Ok((0, false));
+    }
+    if opts.card.is_none() && cfg.paths.get("-P0").is_some_and(|p|p.unresolved_environment) {
+        return Err((2,"Configured card path contains an unresolved environment variable; set it or select an explicit card".into()));
+    }
     let (boot_path, boot) = load_boot(opts.boot.as_deref()).map_err(|e| (2, e))?;
     let configured_card = conf_path
         .as_ref()
@@ -816,6 +849,27 @@ fn run(attempt: u64) -> Result<(u8, bool), (u8, String)> {
             None
         };
     let mut bus = Tech2Bus::new(boot, card, execution_mode);
+    if let Some(directory) = &opts.capture_directory {
+        let source = std::fs::canonicalize(directory).map_err(|e| (2,e.to_string()))?;
+        if let Some((prior_capture, prior_files)) = retained.as_ref() {
+            let mut capture=prior_capture.clone(); let mut files=prior_files.clone();
+            if source != capture.source_directory {
+                return Err((2,"Capture directory changed during restart; preserve and export the prior session first".into()));
+            }
+            capture.reset_device(); files.reset_descriptors();
+            bus.capture_storage = Some(capture); bus.psos_files = files;
+        } else {
+            let capture = tech2_emu::capture::CaptureStorage::load_directory(directory).map_err(|e| (2,e))?;
+            bus.psos_files = tech2_emu::psos_files::PsosFiles::staged(&capture);
+            bus.capture_storage = Some(capture);
+        }
+        bus.capture_storage.as_mut().unwrap().inserted = opts.capture_inserted;
+    }
+    if opts.data_display {
+        let mut display = tech2_emu::firmware_display::FirmwareDisplay::new(bus.card.clone().into());
+        display.set_data_enabled(true); bus.firmware_display = Some(display);
+    }
+
     if initial_security_ssa.is_some() {
         bus.ssa_flash = Some(ssa_flash::SsaFlash::default());
     }
@@ -1102,6 +1156,11 @@ fn run(attempt: u64) -> Result<(u8, bool), (u8, String)> {
         println!("KEYTEST: table $100CEA (key down) {down}");
     }
 
+    if let Some(display) = &mut bus.firmware_display { display.invalidate_live(); }
+    if let Err(error) = bus.export_recovered_services(&opts.output) {
+        outcome = Outcome::OutputFailure; stop = format!("{stop}; recovered services export: {error}");
+    }
+    if let Some(capture) = &bus.capture_storage { *retained = Some((capture.clone(),bus.psos_files.clone())); }
     println!("\nREPORT insns={insns} stop={stop}");
     if let Some(before) = &initial_security_ssa {
         if let Err(e) = artifacts::save_security_snapshot(&bus, before, &opts.output).and_then(|()| {
@@ -1288,6 +1347,9 @@ fn run(attempt: u64) -> Result<(u8, bool), (u8, String)> {
         q(outcome.name()), outcome.code(), q(mode), insns, cpu.pc, q(&stop), q(&last_verified),
         q(&boot_path.to_string_lossy()), q(&card_path.to_string_lossy()), q(&opsys_path.to_string_lossy()), bus.host_cancelled_operations);
     let mut report: serde_json::Value = serde_json::from_str(&report).expect("generated runtime report");
+    report["program_identity"] = serde_json::json!({"name":tech2_emu::product_identity::display_name(),"version":*tech2_emu::product_identity::VERSION,"architecture":tech2_emu::product_identity::architecture()});
+    report["psos"] = bus.psos.snapshot();
+    report["connection"] = bus.connection_snapshot(bus.candi_link.as_ref().is_some_and(|link|link.has_live_clock()));
     report["emulation_evidence"] = opensaab_session_evidence::snapshot(
         outcome.name(), &stop, &text, report.get("candi"));
     let report = serde_json::to_string_pretty(&report).expect("serializable runtime report");
@@ -1661,4 +1723,42 @@ mod runtime_tests {
             assert_eq!(result.outcome, expected);
         }
     }
+}
+
+#[cfg(test)]
+mod recovered_runtime_tests {
+    use super::*;
+    use tech2_emu::recovered_memory::GuestMemory;
+    fn machine() -> (CpuCore,Tech2Bus) {
+        let mut boot=vec![0;0x40000];boot[..4].copy_from_slice(&0x00101000u32.to_be_bytes());boot[4..8].copy_from_slice(&0x00100800u32.to_be_bytes());
+        let mut bus=Tech2Bus::new(boot,vec![0;0x100000],ExecutionMode::Fidelity);
+        let mut cpu=CpuCore::new();cpu.set_cpu_type(CpuType::M68EC020);cpu.reset(&mut bus);cpu.set_sr(0x2000);(cpu,bus)
+    }
+    #[test]fn sf_hook_preserves_real_instruction_write_and_pc_advance(){
+        let(mut cpu,mut bus)=machine();bus.write_word(cpu.pc,0x51f8);bus.write_word(cpu.pc+2,0x101a);
+        bus.firmware_display=Some(tech2_emu::firmware_display::FirmwareDisplay::new(bus.card.clone().into()));cpu.set_d(0,3);let pc=cpu.pc;let sp=cpu.sp();
+        assert!(matches!(step_guest(&mut cpu,&mut bus,1),StepResult::Ok{..}));assert_eq!(cpu.pc,pc+4);assert_eq!(cpu.sp(),sp);assert_eq!(cpu.dar[0],0x800059ec);assert_eq!(bus.firmware_display.as_ref().unwrap().signal_version,3);assert!(!bus.firmware_display.as_ref().unwrap().oem_dtc_available());
+    }
+    #[test]fn trap_file_dispatch_uses_stack_abi_and_keeps_nonfile_services_native(){
+        let(mut cpu,mut bus)=machine();bus.psos_files.enabled=true;bus.psos_files.initialized=true;bus.write_word(cpu.pc,0x4e4b);cpu.set_d(0,0x208);bus.write_long(cpu.sp()+4,0x101100);bus.write_long(cpu.sp()+8,0);bus.write_long(cpu.sp()+12,0);
+        bus.ram_mut(0x101100,13).unwrap().copy_from_slice(b"CAPTURE0.BIN\0");let before=bus.card.clone();let pc=cpu.pc;let sp=cpu.sp();cpu.set_d(1,0x12345678);
+        assert!(matches!(step_guest(&mut cpu,&mut bus,1),StepResult::Ok{..}));assert_eq!(cpu.pc,pc+2);assert_eq!(cpu.sp(),sp);assert_eq!(cpu.dar[0],0);assert_eq!(cpu.dar[1],0x12345678);assert!(bus.psos_files.files.contains_key("CAPTURE0.BIN"));assert_eq!(bus.card,before);
+        bus.write_word(cpu.pc,0x4e4b);cpu.set_d(0,1);bus.flash[43*4..43*4+4].copy_from_slice(&0x100900u32.to_be_bytes());step_guest(&mut cpu,&mut bus,2);assert_eq!(cpu.pc,0x100900);assert!(cpu.sp()<sp);
+    }
+    #[test]fn slot1_separate_from_firmware_and_mmio_not_display_memory(){
+        let(_,mut bus)=machine();let before=bus.card.clone();let mut capture=tech2_emu::capture::CaptureStorage::default();capture.image=vec![0;tech2_emu::capture::IMAGE_SIZE];capture.inserted=true;bus.capture_storage=Some(capture);
+        assert!(bus.bytes(bus::ERAM_BASE,4).is_none());bus.write_byte(bus::ERAM_BASE+6,1);bus.write_byte(bus::ERAM_BASE+3,1);bus.write_byte(bus::ERAM_BASE+7,0x30);bus.write_byte(bus::ERAM_BASE,0xab);assert_eq!(bus.capture_storage.as_ref().unwrap().image[0],0xab);bus.write_word(bus::ERAM_BASE,0xffff);assert_eq!(bus.capture_storage.as_ref().unwrap().image[0],0xab);assert_eq!(bus.read_word(0x600100),0);assert_eq!(bus.card,before);
+        bus.capture_storage.as_mut().unwrap().inserted=false;assert_eq!(bus.read_word(0x600100),0xc000);assert!(bus.bytes(bus::ERAM_BASE,4).is_some());
+    }
+    #[test]fn recovery_keeps_capture_bytes_but_closes_descriptors(){
+        let(mut cpu,mut bus)=machine();let mut capture=tech2_emu::capture::CaptureStorage::default();capture.image=vec![0;tech2_emu::capture::IMAGE_SIZE];bus.capture_storage=Some(capture);let saved=recovery::Checkpoint::capture(&cpu,&bus).unwrap();bus.capture_storage.as_mut().unwrap().image[55]=0xbc;bus.psos_files.enabled=true;bus.psos_files.files.insert("NEW.BIN".into(),tech2_emu::psos_files::HostFile{original:vec![],bytes:vec![1,2,3],created:true});saved.restore(&mut cpu,&mut bus);assert_eq!(bus.capture_storage.as_ref().unwrap().image[55],0xbc);assert_eq!(bus.psos_files.files["NEW.BIN"].bytes,[1,2,3]);assert_eq!(bus.psos_files.open_count(),0);
+    }
+    #[test]fn staged_files_seed_from_current_fat_only_at_first_open(){
+        let(mut cpu,mut bus)=machine();let mut capture=tech2_emu::capture::CaptureStorage::default();capture.image=vec![0;tech2_emu::capture::IMAGE_SIZE];capture.image[..516].copy_from_slice(include_bytes!("capture-template.bin"));
+        let root=0xf600;capture.image[root..root+11].copy_from_slice(b"CAPTURE0BIN");capture.image[root+26..root+28].copy_from_slice(&38u16.to_le_bytes());capture.image[root+28..root+32].copy_from_slice(&3u32.to_le_bytes());capture.image[0x12600+38*0x800..0x12600+38*0x800+3].copy_from_slice(b"new");capture.originals.insert("CAPTURE0.BIN".into(),b"old".to_vec());
+        bus.psos_files=tech2_emu::psos_files::PsosFiles::staged(&capture);bus.capture_storage=Some(capture);assert!(!bus.psos_files.initialized);assert!(bus.psos_files.files.is_empty());
+        bus.write_word(cpu.pc,0x4e4b);cpu.set_d(0,0x20d);bus.write_long(cpu.sp()+4,0x101200);bus.write_long(cpu.sp()+8,0x101100);bus.write_long(cpu.sp()+12,0);bus.ram_mut(0x101100,13).unwrap().copy_from_slice(b"CAPTURE0.BIN\0");step_guest(&mut cpu,&mut bus,1);
+        assert_eq!(cpu.dar[0],0);assert!(bus.psos_files.initialized);assert_eq!(bus.psos_files.files["CAPTURE0.BIN"].original,b"new");assert_eq!(bus.capture_storage.as_ref().unwrap().originals["CAPTURE0.BIN"],b"old");assert_eq!(bus.psos_files.open_count(),1);
+    }
+    #[test]fn active_checks_never_trigger_offline_automatic_rollback(){let(_,mut bus)=machine();bus.lcd.sad1=0x3000;bus.lcd.vram[0x3000..0x3000+29].copy_from_slice(b"Checking Key Position Working");assert!(recovery::automatic_reason(&bus,true).is_none());assert!(recovery::unavailable_reason(&bus.screen_text()).is_some_and(|reason|!reason.contains("is not connected")));}
 }

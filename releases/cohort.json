@@ -1,0 +1,79 @@
+{
+  "schema": 1,
+  "version": "0.2.30-preview.1",
+  "release_date": "2026-12-06",
+  "scope": "coordinated private candidates; incomplete bindings and hardware checks block uniform qualification",
+  "contracts": {
+    "emulator/ui/interface-contract.json": "934e29eb731690c76b57e75ab1c9d4f37aff7cd06704669c6953b2fcbcce9faf"
+  },
+  "targets": {
+    "android-arm64": {
+      "platform": "android",
+      "architecture": "arm64-v8a",
+      "display_architecture": "ARM64"
+    },
+    "android-arm32": {
+      "platform": "android",
+      "architecture": "armeabi-v7a",
+      "display_architecture": "ARM32"
+    },
+    "macos-arm64": {
+      "platform": "macos",
+      "architecture": "arm64",
+      "display_architecture": "Apple silicon"
+    },
+    "macos-x86_64": {
+      "platform": "macos",
+      "architecture": "x86_64",
+      "display_architecture": "Intel"
+    },
+    "windows-x64": {
+      "platform": "windows",
+      "architecture": "x86_64",
+      "display_architecture": "x86_64"
+    },
+    "linux-x86_64": {
+      "platform": "linux",
+      "architecture": "x86_64",
+      "display_architecture": "x86_64"
+    },
+    "ios-arm64": {
+      "platform": "ios",
+      "architecture": "arm64",
+      "display_architecture": "ARM64"
+    }
+  },
+  "required_adapters": [
+    "chipsoft_pro_usb",
+    "mdi1_usb",
+    "vcx_nano_ch343_usb"
+  ],
+  "additional_tracked_adapters": [
+    "obdlink_mx_plus",
+    "carista_evo",
+    "vlinker_mc_plus",
+    "mongoose_pro"
+  ],
+  "capture_gated_adapters": [
+    "vcx_nano_ftdi",
+    "tactrix_openport2",
+    "og_kline_non_candi"
+  ],
+  "hardware_scenarios": [
+    "identify_fresh_vehicle",
+    "original_firmware_safe_read",
+    "stop_release",
+    "reconnect_fresh_session",
+    "cancel_during_connect",
+    "disconnect_no_stale_success",
+    "ignition_transition_read",
+    "security_manual_collection"
+  ],
+  "rules": [
+    "Same full product version on coordinated targets; every changed executable attempt gets a new version.",
+    "Native target, installed display/window/package identity and exact hashes must agree.",
+    "OS permission and transport bindings may differ; workflow state, results, cancellation and cleanup semantics must agree.",
+    "Missing native bindings stay unavailable. A core/static library, simulator, helper probe or different adapter does not qualify a platform.",
+    "Use the same declared fixture, adapter firmware, diagnostic firmware, language and operation scope across platforms."
+  ]
+}

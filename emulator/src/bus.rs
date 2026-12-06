@@ -89,14 +89,14 @@ pub const KEYPAD_ACTIVE_BIT: u8 = 0x04;
 //   $0E   $01       $00
 //
 // So digits are ASCII on release and ASCII|$C0 on press, $06/$07/$08/$0A are the
-// four soft keys, and $09/$0C/$0E/$14/$19 report on release only.  ENTER is one
-// of the release-only keys, but which of $0E/$14/$19 is not decidable from the
-// EPROM alone -- override with TECH2_KEY_ENTER=<n> to pin it.
+// four soft keys, and $09/$0C/$0E/$14/$19 report on release only.
+// The shared interface contract and actual original-firmware navigation pin
+// ENTER/SELECT to encoder $10. TECH2_KEY_ENTER retains an explicit override.
 // Original emulator.exe's VK_UP / VK_DOWN branches at 0x446172 / 0x446186
 // emit encoder bytes 0x48 / 0x60 (+4 on press), confirming the directions.
 pub const KEY_DOWN: u8 = 0x0C;
 pub const KEY_UP: u8 = 0x09;
-pub const KEY_ENTER_DEFAULT: u8 = 0x0E;
+pub const KEY_ENTER_DEFAULT: u8 = 0x10;
 pub const KEY_EXIT: u8 = 0x01;
 #[allow(dead_code)]
 pub const KEY_SELECT: u8 = 0x10;
@@ -184,10 +184,8 @@ pub fn sim_off(a: u32) -> Option<usize> {
 
 pub fn lcd_kind(addr: u32) -> Option<bool> {
     let a = addr & A24;
-    if a == 0x0070_0102 {
-        Some(true)
-    } else if a == 0x0070_0100 {
-        Some(false)
+    if (0x0070_0000..0x0070_0800).contains(&a) {
+        Some((a & 2) != 0)
     } else if (0x0040_0000..0x0040_1800).contains(&a) {
         Some((a & 1) != 0)
     } else {
@@ -240,6 +238,10 @@ pub struct Tech2Bus {
     pub card: Vec<u8>,
     pub bank: u32,
     pub ata: Ata,
+    pub psos: crate::psos::Kernel,
+    pub capture_storage: Option<tech2_emu::capture::CaptureStorage>,
+    pub psos_files: tech2_emu::psos_files::PsosFiles,
+    pub firmware_display: Option<tech2_emu::firmware_display::FirmwareDisplay>,
     pub lcd: Sed1335,
     pub sim: [u8; 0x1000],
     pub mmio_pages: BTreeSet<u32>,
@@ -253,6 +255,10 @@ pub struct Tech2Bus {
     pub pit_pending: bool,
     pit_next_tick: Option<u64>,
     tpu_countdown: crate::tpu::Countdown,
+    pub tpu_selected_irq: Option<(u8, u32)>,
+    pub switch_rows: [u8; 16],
+    pub switch_cols: [u16; 8],
+    pub switch_configured: bool,
     pub research_in_app: bool,
     pub research_struct_buf: u32,
     pub research_path_depth: u32,
@@ -319,6 +325,21 @@ pub struct Tech2Bus {
 }
 
 impl Tech2Bus {
+    pub fn connection_snapshot(&self, live: bool) -> serde_json::Value {
+        let link=self.candi_link.as_ref();
+        tech2_emu::connection_status::snapshot(&self.screen_text(), tech2_emu::connection_status::Evidence {
+            live_session: live || link.is_some_and(|l|l.has_live_clock()),
+            transport_open: link.is_some_and(|l|l.has_live_clock() && l.connected()),
+            tx_confirmations: link.map_or(0,|l|l.live_confirmations()),
+            transport_failed: link.is_some_and(|l|l.has_live_clock() && l.is_stopped()),
+        })
+    }
+    pub fn export_recovered_services(&self, directory: &std::path::Path) -> Result<(),String> {
+        if let Some(capture)=&self.capture_storage {capture.export_session(&directory.join("capture-storage"))?;}
+        if self.psos_files.enabled {self.psos_files.export_session(&directory.join("psos-files"))?;}
+        if let Some(display)=&self.firmware_display {std::fs::write(directory.join("host-display.json"),serde_json::to_vec_pretty(&display.snapshot()).unwrap()).map_err(|e|e.to_string())?;}
+        Ok(())
+    }
     /// Complete guest state; the live host trace is intentionally not copied.
     pub fn recovery_snapshot(&self) -> Self {
         Self {
@@ -336,6 +357,10 @@ impl Tech2Bus {
             card: self.card.clone(),
             bank: self.bank,
             ata: self.ata.clone(),
+            psos: self.psos.clone(),
+            capture_storage: self.capture_storage.clone(),
+            psos_files: self.psos_files.clone(),
+            firmware_display: self.firmware_display.clone(),
             lcd: self.lcd.clone(),
             sim: self.sim,
             mmio_pages: self.mmio_pages.clone(),
@@ -349,6 +374,10 @@ impl Tech2Bus {
             pit_pending: self.pit_pending,
             pit_next_tick: self.pit_next_tick,
             tpu_countdown: self.tpu_countdown.clone(),
+            tpu_selected_irq: self.tpu_selected_irq,
+            switch_rows: self.switch_rows,
+            switch_cols: self.switch_cols,
+            switch_configured: self.switch_configured,
             research_in_app: self.research_in_app,
             research_struct_buf: self.research_struct_buf,
             research_path_depth: self.research_path_depth,
@@ -406,6 +435,7 @@ impl Tech2Bus {
         let now = self.current_insns;
         let captured = saved.current_insns;
         saved.tpu_countdown.rebase(captured, now);
+        saved.psos.rebase(captured,now);
         saved.pit_next_tick = saved
             .pit_next_tick
             .map(|at| now.saturating_add(at.saturating_sub(captured)));
@@ -416,6 +446,12 @@ impl Tech2Bus {
         saved.key_reads = self.key_reads;
         saved.key_consumed = self.key_consumed;
         saved.key_pulses = self.key_pulses;
+        // Storage outlives menu rollback; never rewind guest capture writes.
+        saved.capture_storage = self.capture_storage.take();
+        if let Some(capture)=&mut saved.capture_storage {capture.reset_device();}
+        saved.psos_files = std::mem::take(&mut self.psos_files);
+        saved.psos_files.reset_descriptors();
+        if let Some(display)=&mut saved.firmware_display { display.invalidate_live(); }
         saved.trace = std::mem::take(&mut self.trace);
         *self = saved;
         self.trace_event(
@@ -477,7 +513,7 @@ impl Tech2Bus {
             if address < FLASH_SIZE {
                 self.eprom_program_sector_bytes[(address >> 16) as usize] += 2;
             }
-            if address >= 0x8018 && crate::options::env_flag("EPROM_WRITABLE") {
+            if address >= 0x8018 {
                 self.flash[address as usize] = high;
                 if (address as usize) + 1 < self.flash.len() {
                     self.flash[address as usize + 1] = low;
@@ -496,7 +532,7 @@ impl Tech2Bus {
                 // The boot block ends just before $8018.  The ROM explicitly
                 // selects its next update block at $8000, so preserve that
                 // boot area while erasing the requested 64 KiB block.
-                if crate::options::env_flag("EPROM_WRITABLE") {
+                {
                     let block_start = address & !0xFFFF;
                     let start = block_start.max(0x8018);
                     let end = (block_start + 0x1_0000).min(FLASH_SIZE);
@@ -551,6 +587,10 @@ impl Tech2Bus {
             card,
             bank: 0,
             ata: Ata::new(),
+            psos: Default::default(),
+            capture_storage: None,
+            psos_files: Default::default(),
+            firmware_display: None,
             lcd: Sed1335::new(),
             // Internal peripherals reset as registers, not as erased flash.
             // Returning $FF for every unimplemented SIM/QSM/TPU register made
@@ -567,6 +607,10 @@ impl Tech2Bus {
             pit_pending: false,
             pit_next_tick: None,
             tpu_countdown: crate::tpu::Countdown::default(),
+            tpu_selected_irq: None,
+            switch_rows: [0; 16],
+            switch_cols: [0; 8],
+            switch_configured: false,
             research_in_app: false,
             research_struct_buf: 0x0030_0000,
             research_path_depth: 0,
@@ -922,17 +966,19 @@ impl Tech2Bus {
                     ),
                 );
             }
-            if let Some(link) = &self.candi_link {
+            if let Some(link) = &mut self.candi_link {
+                let idle = link.uart_receive_idle();
                 if self
                     .tpu_countdown
-                    .advance_uart(&mut self.sim, insns, link.uart_receive_idle())
+                    .advance_uart(&mut self.sim, insns, idle)
                 {
                     self.trace_event("candi_uart_timer", "expired channel=5 function=13 clock=instruction-approximation external_tx=false");
                 }
             }
         }
-        if let Some(pending) = &self.pending_candi {
-            self.tpu_countdown.advance_uart(&mut self.sim, insns, pending.uart.receive_idle());
+        if let Some(pending) = &mut self.pending_candi {
+            let idle = pending.uart.receive_idle();
+            self.tpu_countdown.advance_uart(&mut self.sim, insns, idle);
         }
         if let Some(period) = self.pit_period() {
             let next = *self
@@ -951,6 +997,7 @@ impl Tech2Bus {
         } else {
             0
         };
+        self.tpu_selected_irq = crate::tpu::interrupt(&self.sim);
         timer
             .max(if self.candi_link.as_ref().is_some_and(|link| link.irq()) {
                 5
@@ -959,7 +1006,27 @@ impl Tech2Bus {
             })
             .max(if self.pending_candi.as_ref().is_some_and(|pending| pending.uart.irq()) { 5 } else { 0 })
             .max(u8::from(self.key_irq_pending()))
-            .max(crate::tpu::interrupt(&self.sim).map_or(0, |(level, _)| level))
+            .max(self.tpu_selected_irq.map_or(0, |(level, _)| level))
+    }
+
+    fn write_switch(&mut self, address: u32, value: u8) {
+        self.switch_configured = true;
+        let row = ((address >> 1) & 15) as usize;
+        let col = ((address >> 5) & 7) as usize;
+        if (value & 3) == 3 {
+            self.switch_rows = [0; 16];
+            self.switch_cols = [0; 8];
+        } else if (value & 1) != 0 {
+            self.switch_rows[row] |= 1 << col;
+            self.switch_cols[col] |= 1 << row;
+        } else {
+            self.switch_rows[row] &= !(1 << col);
+            self.switch_cols[col] &= !(1 << row);
+        }
+    }
+
+    pub fn uartb_connected(&self) -> bool {
+        !self.switch_configured || self.switch_cols[6] != 0 || self.switch_cols[7] != 0
     }
 
     /// Visible text cells at the programmed font height and address pitch.
@@ -1747,7 +1814,10 @@ impl AddressBus for Tech2Bus {
             return 0x1d;
         }
 
-        if let Some((tpu_level, vector)) = crate::tpu::interrupt(&self.sim) {
+        if let Some((tpu_level, vector)) = self
+            .tpu_selected_irq
+            .or_else(|| crate::tpu::interrupt(&self.sim))
+        {
             if level == tpu_level {
                 return vector;
             }
@@ -1766,6 +1836,21 @@ impl AddressBus for Tech2Bus {
     fn read_byte(&mut self, address: u32) -> u8 {
         let a = address & A24;
         self.trace_eram_access('R', a, None);
+        if (ERAM_BASE..ERAM_BASE+ERAM_SIZE).contains(&a) {
+            if let Some(capture)=&mut self.capture_storage {
+                if capture.inserted { return capture.read8((self.bank>>2)*CARD_WIN+a-ERAM_BASE,self.bank as u8,self.rtc[8]); }
+            }
+        }
+        if (0x600100..0x600200).contains(&a) {
+            if let Some(capture)=&self.capture_storage {
+                let status:u16=(if self.card.is_empty(){0x3000}else{0}) | (if capture.inserted{0}else{0xc000});
+                return if a&1==0 {(status>>8) as u8}else{status as u8};
+            }
+        }
+
+        if (0x401000..0x401800).contains(&a) {
+            return 0xff;
+        }
         if (0x400800..0x400810).contains(&a) {
             if let Some(pending) = &mut self.pending_candi {
                 return pending.uart.read(a, &mut Vec::new());
@@ -1975,7 +2060,28 @@ impl AddressBus for Tech2Bus {
     fn write_byte(&mut self, address: u32, value: u8) {
         let a = address & A24;
         self.trace_eram_access('W', a, Some(value));
+        if (ERAM_BASE..ERAM_BASE+ERAM_SIZE).contains(&a) {
+            if let Some(capture)=&mut self.capture_storage {
+                if capture.inserted { capture.write8((self.bank>>2)*CARD_WIN+a-ERAM_BASE,value); return; }
+            }
+        }
+
+        if (0x401000..0x401800).contains(&a) {
+            self.write_switch(a, value);
+            return;
+        }
         if (0x400800..0x400810).contains(&a) {
+            let thr = self
+                .pending_candi
+                .as_ref()
+                .is_some_and(|p| p.uart.is_thr_write(a))
+                || self
+                    .candi_link
+                    .as_ref()
+                    .is_some_and(|l| l.is_thr_write(a));
+            if thr && !self.uartb_connected() {
+                return;
+            }
             if let Some(pending) = &mut self.pending_candi {
                 if !pending.uart.needs_processor(a, value) {
                     pending.uart.write(a, value, &mut Vec::new());
@@ -2182,15 +2288,27 @@ impl AddressBus for Tech2Bus {
                 }
             }
             if (OFF_HSRR0..=OFF_HSRR1 + 1).contains(&off) {
-                if (self.candi_link.is_some() || self.pending_candi.is_some()) && off == OFF_HSRR1 {
+                if off == OFF_HSRR1 {
                     self.tpu_countdown.uart_host_service(value);
+                }
+                if (self.candi_link.is_some() || self.pending_candi.is_some()) && off == OFF_HSRR1 {
                     self.trace_event("candi_uart_timer", &format!(
                         "host_service={value:#04x} ch4_words={:02x?} ch5_words={:02x?} functions={:02x?} sequence={:02x?} priority={:02x?} external_tx=false",
                         &self.sim[0xf40..0xf4a], &self.sim[0xf50..0xf5a],
                         &self.sim[0xe10..0xe12], &self.sim[0xe16..0xe18], &self.sim[0xe1e..0xe20]
                     ));
                 }
-                self.sim[off] = 0;
+                let mut keep = 0u8;
+                let first = (if off <= OFF_HSRR0 + 1 { 8 } else { 0 }) + if off & 1 != 0 { 0 } else { 4 };
+                for lane in 0..4usize {
+                    let channel = first + lane;
+                    let cfsr = 0xe12 - (channel / 4) * 2;
+                    let word = u16::from_be_bytes([self.sim[cfsr], self.sim[cfsr + 1]]);
+                    if ((word >> ((channel % 4) * 4)) & 15) == 13 {
+                        keep |= 3u8 << (lane * 2);
+                    }
+                }
+                self.sim[off] = value & keep;
             }
             if off == OFF_SPCR1 && (value & 0x80) != 0 {
                 self.qspi_transfer();
@@ -2207,6 +2325,16 @@ impl AddressBus for Tech2Bus {
     }
 
     fn read_word(&mut self, address: u32) -> u16 {
+        let a=address&A24;
+        if (0x401000..0x401800).contains(&a) {
+            return 0x0000;
+        }
+        if (ERAM_BASE..ERAM_BASE+ERAM_SIZE).contains(&a) {
+            if let Some(capture)=&mut self.capture_storage {
+                if capture.inserted {return capture.read16((self.bank>>2)*CARD_WIN+a-ERAM_BASE,self.bank as u8,self.rtc[8]);}
+            }
+        }
+
         #[cfg(feature = "load-test")]
         if let Some(bytes) = self.load_test_plain_read(address) { return u16::from_be_bytes(bytes); }
         let hi = self.read_byte(address) as u16;
@@ -2223,6 +2351,19 @@ impl AddressBus for Tech2Bus {
     }
 
     fn write_word(&mut self, address: u32, value: u16) {
+        let a=address&A24;
+        if (0x401000..0x401800).contains(&a) {
+            if (a & 1) == 0 {
+                self.write_switch(a, value as u8);
+            }
+            return;
+        }
+        if (ERAM_BASE..ERAM_BASE+ERAM_SIZE).contains(&a) {
+            if let Some(capture)=&mut self.capture_storage {
+                if capture.inserted {capture.write16((self.bank>>2)*CARD_WIN+a-ERAM_BASE,value);return;}
+            }
+        }
+
         #[cfg(feature = "load-test")]
         {
             let a = address & A24;
@@ -2370,6 +2511,65 @@ mod tests {
         assert_eq!(bus.poll_interrupt(110_001), 4);
         bus.write_word(SIM7 + 0xe20, 0xfff7);
         assert_eq!(bus.poll_interrupt(110_002), 0);
+    }
+
+    #[test]
+    fn candi_switch_matrix_routes_crosspoints_and_gates_uartb_thr_writes() {
+        let mut bus = Tech2Bus::new(vec![0; 0x40000], vec![], ExecutionMode::Fidelity);
+        bus.pending_candi = Some(crate::candi::demand::Pending::default());
+        assert_eq!(bus.read_byte(0x401000), 0xff);
+        assert_eq!(bus.read_word(0x401000), 0x0000);
+        // Connect row 13, col 6 (0x4010DA) via word write (low byte 0x01 used once, high byte 0x03 ignored).
+        bus.write_word(0x4010da, 0x0301);
+        assert_eq!(bus.switch_rows[13], 1 << 6);
+        assert_eq!(bus.switch_cols[6], 1 << 13);
+        assert!(bus.uartb_connected());
+        // Clear all via value & 3 == 3.
+        bus.write_byte(0x4017ff, 3);
+        assert_eq!(bus.switch_rows, [0; 16]);
+        assert_eq!(bus.switch_cols, [0; 8]);
+        assert!(!bus.uartb_connected());
+        // Enable UART loopback and verify DLAB-clear THR write is blocked while columns 6/7 are 0.
+        bus.write_byte(0x400808, 0x10);
+        bus.write_byte(0x400800, 0x5a);
+        assert_eq!(bus.read_byte(0x40080a), 0x60);
+        // Connect column 7 via mirror 0x4015E2 (row 1, col 7).
+        bus.write_byte(0x4015e2, 1);
+        assert!(bus.uartb_connected());
+        bus.write_byte(0x400800, 0x5a);
+        assert_eq!(bus.read_byte(0x40080a), 0x61);
+        assert_eq!(bus.read_byte(0x400800), 0x5a);
+    }
+
+    #[test]
+    fn tpu_cached_iack_and_hsrr_function13_preservation() {
+        let mut bus = Tech2Bus::new(vec![0; 0x40000], vec![], ExecutionMode::Fidelity);
+        bus.pending_candi = Some(crate::candi::demand::Pending::default());
+        for (offset, value) in [0x48, 0xe7, 0x01, 0x04, 0x3f, 0x3c, 0x00, 0x88]
+            .into_iter()
+            .enumerate()
+        {
+            bus.write_byte(0x1d9c7e + offset as u32, value);
+        }
+        bus.write_byte(0x400804, 0);
+        bus.write_word(SIM7 + 0xe08, 0x0450);
+        bus.write_word(SIM7 + 0xe0a, 0x0020);
+        bus.write_word(SIM7 + 0xe10, 0x00d0);
+        bus.write_word(SIM7 + 0xe1e, 0x0000);
+        bus.write_word(SIM7 + 0xf50, 0x0000);
+        bus.write_word(SIM7 + 0xf52, 0x0004);
+        // Write HSRR1 while channel 5 priority in CPR1 is 0: bits 3..2 must be preserved.
+        bus.write_byte(SIM7 + 0xe1a, 0x04);
+        assert_eq!(bus.read_byte(SIM7 + 0xe1a), 0x04);
+        assert_eq!(bus.poll_interrupt(10), 0);
+        // Enable channel 5 priority in CPR1; advance_uart consumes HSRR1 and arms the timer.
+        bus.write_word(SIM7 + 0xe1e, 0x0400);
+        assert_eq!(bus.poll_interrupt(11), 0);
+        assert_eq!(bus.read_byte(SIM7 + 0xe1a), 0x00);
+        assert_eq!(bus.poll_interrupt(15), 4);
+        // Mutating CIER before IACK must still return the vector cached during poll_interrupt.
+        bus.write_word(SIM7 + 0xe0a, 0x0000);
+        assert_eq!(bus.interrupt_acknowledge(4), 0x55);
     }
 
     #[test]
@@ -2584,6 +2784,7 @@ mod robustness_tests {
         }
         assert!(bus.guest_splash_reached());
     }
+
     #[test]
     fn translated_saab_welcome_arms_startup_only_in_the_active_text_layer() {
         let mut card = vec![0; 0x20000];
@@ -2665,7 +2866,6 @@ fn key_name(code: u8) -> &'static str {
         KEY_DOWN => "DOWN",
         KEY_ENTER_DEFAULT => "ENTER",
         KEY_EXIT => "EXIT",
-        KEY_SELECT => "SELECT",
         KEY_MORE => "MORE",
         KEY_PAGE_UP => "PAGE_UP",
         0x18 => "0",
@@ -2679,5 +2879,47 @@ fn key_name(code: u8) -> &'static str {
         0x11 => "8",
         0x15 => "9",
         _ => "RAW",
+    }
+}
+
+impl tech2_emu::recovered_memory::GuestMemory for Tech2Bus {
+    fn bytes(&self,address:u32,count:usize)->Option<&[u8]> {
+        let a=address&A24;
+        if (CARD_BASE..CARD_BASE+CARD_WIN).contains(&a) && self.bank&3!=0 {
+            if count>(CARD_BASE+CARD_WIN-a) as usize{return None;}
+            let offset=self.card_off(a-CARD_BASE)?; return self.card.get(offset..offset.checked_add(count)?);
+        }
+        if (0x7c0000..0x7ff000).contains(&a) {
+            if count>(0x7ff000-a) as usize{return None;}return self.card.get(a as usize..(a as usize).checked_add(count)?);
+        }
+        if (ERAM_BASE..ERAM_BASE+ERAM_SIZE).contains(&a) {
+            if self.capture_storage.as_ref().is_some_and(|c|c.inserted){return None;}
+            let offset=(a-ERAM_BASE) as usize;return self.eram.get(offset..offset.checked_add(count)?);
+        }
+        self.peek_bytes(a,count)
+    }
+    fn ram_mut(&mut self,address:u32,count:usize)->Option<&mut[u8]> {
+        // Host file ABI accepts actual RAM addresses, without 24-bit wrapping.
+        let offset=address.checked_sub(RAM_BASE)? as usize;
+        self.ram.get_mut(offset..offset.checked_add(count)?)
+    }
+}
+
+#[cfg(test)]
+mod native_boot_regressions {
+    use super::*;
+    #[test]
+    fn guest_flash_commands_apply_without_a_debug_flag_and_preserve_boot_block() {
+        let mut bus=Tech2Bus::new(vec![0x55;FLASH_SIZE as usize],vec![],ExecutionMode::Fidelity);
+        let boot=bus.flash[..0x8018].to_vec();
+        bus.write_word(0x9000,0x4040);bus.write_word(0x9000,0xabcd);
+        assert_eq!(&bus.flash[0x9000..0x9002],&[0xab,0xcd]);
+        bus.write_word(0x8000,0x2020);bus.write_word(0x8000,0xd0d0);
+        assert!(bus.flash[0x8018..0x10000].iter().all(|b|*b==0xff));assert_eq!(&bus.flash[..0x8018],boot);
+    }
+    #[test]
+    fn oem_lcd_uses_address_bit_one_on_both_byte_lanes() {
+        for (address,command) in [(0x700000,false),(0x700001,false),(0x700002,true),(0x700003,true),(0x700100,false),(0x700101,false),(0x700102,true),(0x700103,true)]{assert_eq!(lcd_kind(address),Some(command));}
+        assert_eq!(lcd_kind(0x700800),None);
     }
 }

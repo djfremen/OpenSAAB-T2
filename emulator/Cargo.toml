@@ -1,6 +1,6 @@
 [package]
 name = "tech2-emu"
-version = "0.1.0"
+version = "0.2.30-preview.1"
 edition = "2021"
 license = "MPL-2.0"
 rust-version = "1.93"
@@ -11,6 +11,7 @@ default = ["gui"]
 gui = ["dep:minifb"]
 load-test = []
 embedded = []
+mdi-body-read-experiment = []
 
 [dependencies]
 opensaab-vlinker-workflow = { version = "=0.1.3", path = "../shared/vlinker-workflow" }

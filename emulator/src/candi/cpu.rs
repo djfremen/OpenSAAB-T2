@@ -496,6 +496,11 @@ impl Machine {
         self.bus.peripherals.serial.queue(bytes)
     }
 
+    /// Observation only; no GPIO changes or physical measurement.
+    pub fn single_wire_gpio(&self) -> CanElectricalState { self.bus.peripherals.single_wire_gpio() }
+    /// Existing timed SCI queue occupancy; delimiters remain original.
+    pub fn serial_input_idle(&self) -> bool { self.bus.peripherals.serial.input_idle() }
+
     pub fn take_serial_events(&mut self) -> Vec<Option<u8>> {
         self.bus.peripherals.serial.take_events()
     }

@@ -175,7 +175,7 @@ sealed class WindowsBluetoothWorkflow
         int attempts,writes;attempted.TryGetValue("021A900000000000",out attempts);written.TryGetValue("021A900000000000",out writes);
         var report=BluetoothJson.V("schema",1,"status",success ? (BluetoothJson.S(result,"vin")==""?"identified":"vin_received") : stopping?"cancelled":"failed",
             "observed_utc",DateTimeOffset.UtcNow.ToString("o"),"transport",BluetoothJson.S(profile,"transport"),"transport_profile",profile,"ble_profile",profile,
-            "probe_mode",mode=="ecm_info"||mode=="ecm_dtc"?mode:"","app_version",ProductIdentity.Version,"app_build",ProductIdentity.Revision,"result",result,"bluetooth_closed",true,
+            "probe_mode",mode=="ecm_info"||mode=="ecm_dtc"?mode:"","app_version","0.2.17","app_build","0.2.17","result",result,"bluetooth_closed",true,
             "automatic_replay",false,"firmware_emulation",false,"command_attempts",attempted,"command_writes",written,
             "host_vehicle_request_attempts",attempts,"host_vehicle_requests_written",writes,
             "message",success?"Read complete · Adapter connection closed":stopping?"Connection stopped · No vehicle connection":BluetoothJson.S(pending,"error"));

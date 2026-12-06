@@ -27,11 +27,12 @@ sealed class AdapterProfile
         return (name ?? "").IndexOf("VCX", StringComparison.OrdinalIgnoreCase) >= 0
             || Regex.IsMatch(id ?? "", @"\AUSB\\VID_1A86&PID_55D3(?:&|\\)", RegexOptions.IgnoreCase);
     }
-    public static AdapterProfile[] Detect()
+    public static AdapterProfile[] Detect(string root = null)
     {
         Chipsoft.Port = null; // Never reuse a disconnected device's COM port.
         Nano.Name = "VCX Nano candidate";
-        bool nanoDriverInstalled = File.Exists(Nano.Driver);
+        bool nanoDriverInstalled = File.Exists(NanoProviderSelection.OemPath);
+        if (root != null) { try { NanoProviderSelection.Create(root, "openvcx"); nanoDriverInstalled = true; } catch (Exception e) { if (!(e is IOException) && !(e is InvalidDataException) && !(e is ArgumentException) && !(e is UnauthorizedAccessException)) throw; } }
         var found = new List<AdapterProfile>();
         using (var query = new ManagementObjectSearcher("SELECT Name, PNPDeviceID, ConfigManagerErrorCode FROM Win32_PnPEntity WHERE ConfigManagerErrorCode = 0"))
         using (var devices = query.Get())
@@ -68,19 +69,21 @@ sealed class ProbeResult
         get
         {
             return Code == 0 && Regex.IsMatch(Text ?? "", @"(?:\A|\n| )ADAPTER_IDENTITY=VCX-NANO(?:\r?\n|\z)")
+                && ProviderReleased && !(Text ?? "").Contains("CLEANUP_ERROR ")
                 && (Text ?? "").Contains("PassThruClose rc=0x00000000")
                 && !Regex.IsMatch(Text ?? "", @"PassThruClose rc=0x(?!00000000)[0-9A-Fa-f]{8}")
                 && !(Text ?? "").Contains("CALL PassThruConnect")
                 && !(Text ?? "").Contains("REQUEST CAN=");
         }
     }
+    bool ProviderReleased { get { return !(Text ?? "").Contains("PROVIDER_BINDING ") || ((Text ?? "").Contains("PROVIDER_RELEASE owned_reference=1 ok=1") && !(Text ?? "").Contains("PROVIDER_RELEASE owned_reference=1 ok=0")); } }
     public bool Clean
     {
         get
         {
             if (Text.Contains("CHIPSOFT_VIN_RESULT"))
                 return Code == 0 && Text.Contains("\"channel_closed\":true");
-            return Code == 0 && Text.Contains("PassThruStopMsgFilter rc=0x00000000") && Text.Contains("PassThruDisconnect rc=0x00000000") && Text.Contains("PassThruClose rc=0x00000000") && !Regex.IsMatch(Text, @"PassThru(?:StopMsgFilter|Disconnect|Close) rc=0x(?!00000000)[0-9A-Fa-f]{8}");
+            return Code == 0 && ProviderReleased && !Text.Contains("CLEANUP_ERROR ") && Text.Contains("PassThruStopMsgFilter rc=0x00000000") && Text.Contains("PassThruDisconnect rc=0x00000000") && Text.Contains("PassThruClose rc=0x00000000") && !Regex.IsMatch(Text, @"PassThru(?:StopMsgFilter|Disconnect|Close) rc=0x(?!00000000)[0-9A-Fa-f]{8}");
         }
     }
 }
@@ -101,6 +104,7 @@ static class AdapterProbe
         string dir = Path.Combine(state, "reports", DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 8));
         Directory.CreateDirectory(dir);
         var start = new ProcessStartInfo(exe, "--port " + adapter.Port + " --timeout-ms 8000") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        NanoProviderSelection.Clear(start);
         using (var p = Process.Start(start))
         {
             var output = p.StandardOutput.ReadToEndAsync();
@@ -117,14 +121,16 @@ static class AdapterProbe
     }
     public static async Task<ProbeResult> Run(string root, string state, AdapterProfile adapter, bool dtc, WindowsTransport mode = TransportPlan.Default, bool adapterIdentityOnly = false)
     {
-        if (adapterIdentityOnly && (adapter.Id != "nano" || dtc || mode != WindowsTransport.VendorJ2534))
-            throw new ArgumentException("Adapter identity preflight requires the Nano OEM route.");
+        if (adapterIdentityOnly && (adapter.Id != "nano" || dtc || !TransportPlan.IsJ2534(mode)))
+            throw new ArgumentException("Adapter identity preflight requires the selected Nano J2534 route.");
         TransportPlan.Arguments(adapter.Id, adapter.Port, mode);
         if (mode == WindowsTransport.ChipsoftDirect)
         {
             if (dtc) throw new InvalidOperationException("The standalone Windows DTC reader uses the OEM DLL. Use the original firmware menus for this direct-transport test; no automatic transport switch was made.");
             return await RunNative(root, state, adapter);
         }
+        NanoProviderSelection provider = adapter.Id == "nano" ? TransportPlan.NanoProvider(root, mode) : null;
+        if (provider != null) adapter.Driver = provider.Dll;
         if (!File.Exists(adapter.Driver))
             throw new IOException("Install the manufacturer's " + adapter.Name + " Windows driver. This app does not bundle vendor drivers.");
         TransportPlan.RequireX86(adapter.Driver);
@@ -136,6 +142,12 @@ static class AdapterProbe
         string wrapper = "& ([scriptblock]::Create((Get-Content -LiteralPath '" + Path.Combine(root, "adapter-tools", "invoke_vcx_t8_vin.ps1").Replace("'", "''") + "' -Raw))) -ProbePath '" + Path.Combine(root, "adapter-tools", script).Replace("'", "''") + "' -LogDirectory '" + dir.Replace("'", "''") + "' -TimeoutSeconds " + (adapterIdentityOnly ? "10 -Profile AdapterIdentity" : "25");
         string args = "-NoLogo -NoProfile -NonInteractive -EncodedCommand " + Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(wrapper));
         var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe"), args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        NanoProviderSelection.Clear(start);
+        if (provider != null)
+        {
+            provider.Apply(start);
+            File.WriteAllText(Path.Combine(dir, "transport.json"), new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new Dictionary<string, object> { {"schema", 1}, {"transport", mode.ToString()}, {"provider", provider.Provider}, {"driver", provider.Dll}, {"driver_sha256", provider.Sha256}, {"configuration_sha256", provider.ConfigSha256}, {"scope", adapterIdentityOnly ? "adapter-identity" : "HS-CAN VIN"}, {"firmware_transport_available", mode != WindowsTransport.OpenVcxJ2534} }));
+        }
         using (var p = Process.Start(start))
         {
             var output = p.StandardOutput.ReadToEndAsync();

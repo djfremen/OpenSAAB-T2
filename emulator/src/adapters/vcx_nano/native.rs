@@ -4,7 +4,7 @@
 //! write outcome. USB acceptance models OEM software-loopback semantics only;
 //! diagnostic success still requires a fresh ECU response through guest firmware.
 use crate::{
-    can_adapter::{electrical_route, CompletionSource, Event},
+    can_adapter::{electrical_route, CompletionSource, ElectricalMode, Event},
     candi_cpu::{CanFrame, CanTransmission},
     nano_channel::RawCan,
     nano_usb::Frame,
@@ -45,7 +45,11 @@ fn encode_authorized(
     sequence: u8,
 ) -> Result<Frame, String> {
     let route = electrical_route(controller, tx)?;
-    let mut payload = route.wire_flags.to_be_bytes().to_vec();
+    let flags: u32 = match route.mode {
+        ElectricalMode::Data => 0,
+        ElectricalMode::SingleWireWake => 0x1000,
+    };
+    let mut payload = flags.to_be_bytes().to_vec();
     payload.extend_from_slice(&((4 + tx.frame.data.len()) as u16).to_be_bytes());
     payload.extend_from_slice(&tx.frame.id.to_be_bytes());
     payload.extend_from_slice(&tx.frame.data);

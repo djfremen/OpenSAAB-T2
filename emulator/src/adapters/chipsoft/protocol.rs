@@ -8,6 +8,17 @@
 
 use std::fmt;
 
+pub fn command(opcode: u16, payload: Vec<u8>) -> Frame {
+    Frame {
+        opcode,
+        status: 0,
+        payload,
+    }
+}
+pub fn words(values: &[u32]) -> Vec<u8> {
+    values.iter().flat_map(|x| x.to_le_bytes()).collect()
+}
+
 pub const HEADER_SIZE: usize = 8;
 pub const MAX_PAYLOAD: usize = u16::MAX as usize;
 

@@ -3,5 +3,10 @@
 pub mod chipsoft;
 pub mod common;
 pub mod j2534;
+pub mod mdi;
+pub mod mongoose;
 pub mod vcx_nano;
 pub mod vlinker;
+
+pub mod obdlink_guest;
+mod stn_parser;

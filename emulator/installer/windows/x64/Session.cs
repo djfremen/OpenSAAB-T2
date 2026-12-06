@@ -97,7 +97,7 @@ sealed class EmulatorSession : IDisposable
             return process == null ? -1 : process.ExitCode;
         }
     }
-    bool started, nativeMailbox; long logBytes; Process process; StreamWriter log;
+    bool started, nativeMailbox; Process process; BoundedConsoleLog log;
     readonly Queue<string> keys = new Queue<string>(); readonly object logLock = new object();
     readonly StringBuilder console = new StringBuilder(); DateTime frameTime, sendAfter;
     string Mailbox
@@ -125,6 +125,9 @@ sealed class EmulatorSession : IDisposable
     {
         if (Running)
             throw new InvalidOperationException("Stop the current session first");
+        TransportPlan.RequireFirmwareTransport(adapter != null, transport);
+        NanoProviderSelection provider = adapter == "nano" ? TransportPlan.NanoProvider(root, transport) : null;
+        if (provider != null) driver = provider.Dll;
         string missing = firmware.Missing();
         if (missing != "")
             throw new IOException("Firmware setup needed: " + missing);
@@ -155,9 +158,10 @@ sealed class EmulatorSession : IDisposable
             foreach (var pair in new[] { new[] { "--boot", "eprom.bin" }, new[] { "--opsys", "opsys.dwn" }, new[] { "--candi-firmware", "candi.bin" } })
                 args += " " + pair[0] + " " + Quote(Path.Combine(firmware.DirectoryPath, pair[1]));
             args += " " + Quote(card);
-            log = new StreamWriter(Path.Combine(RunDirectory, "console.log")) { AutoFlush = true };
+            log = new BoundedConsoleLog(Path.Combine(RunDirectory, "console.log"));
             var evidence = new System.Collections.Generic.Dictionary<string, object> {
-                { "schema", 1 }, { "app_version", ProductIdentity.Version }, { "source_revision", ProductIdentity.Revision }, { "architecture", ProductIdentity.Architecture }, { "started_utc", DateTimeOffset.UtcNow.ToString("o") },
+                { "provider", provider == null ? null : provider.Provider }, { "driver_path", driver },
+                { "schema", 1 }, { "started_utc", DateTimeOffset.UtcNow.ToString("o") },
                 { "adapter", adapter ?? "offline" }, { "transport", Live ? transport.ToString() : "offline" },
                 { "driver_sha256", Live && transport == WindowsTransport.VendorJ2534 ? FirmwareStore.Hash(driver) : null },
                 { "driver_version", Live && transport == WindowsTransport.VendorJ2534 ? FileVersionInfo.GetVersionInfo(driver).FileVersion : null },
@@ -173,6 +177,8 @@ sealed class EmulatorSession : IDisposable
             process.StartInfo.EnvironmentVariables["OPENSAAB_PERFORMANCE_DIR"] = RunDirectory;
             // Explicit per-session mode; never inherit a previous process environment.
             SessionMode.EnvironmentFor(process.StartInfo, Live, transport, mode);
+            NanoProviderSelection.Clear(process.StartInfo);
+            if (provider != null) provider.Apply(process.StartInfo);
             process.OutputDataReceived += OnLine;
             process.ErrorDataReceived += OnLine;
             process.Start();
@@ -190,10 +196,10 @@ sealed class EmulatorSession : IDisposable
             return;
         lock (logLock)
         {
-            if (log != null && logBytes < 16 * 1024 * 1024)
+            if (log != null)
             {
-                log.WriteLine(e.Data);
-                logBytes += e.Data.Length + 2;
+                try { log.WriteLine(e.Data); }
+                catch(IOException) { log.Dispose();log=null;console.AppendLine("Console file unavailable; process output is still being drained."); }
             }
             console.AppendLine(e.Data);
             if (console.Length > 24000)

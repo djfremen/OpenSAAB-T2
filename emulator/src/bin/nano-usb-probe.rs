@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Adapter-only probe over the Android app's loopback USB transport.
+//! Nano probe using the shared protocol over Android USB or native macOS CDC.
 use std::{cell::RefCell, collections::BTreeMap, time::Instant};
 use std::{
     fs::OpenOptions,
@@ -75,6 +75,69 @@ impl UsbTransport for SocketUsb {
         )
     }
 }
+enum ProbeTransport {
+    Android(SocketUsb),
+    #[cfg(target_os = "macos")]
+    Mac(tech2_emu::adapters::vcx_nano::serial_macos::Port),
+}
+impl ProbeTransport {
+    fn close(&mut self) -> Result<(), String> {
+        match self {
+            Self::Android(usb) => {
+                if command(&mut usb.0, "QUIT")? == "CLOSED" {
+                    Ok(())
+                } else {
+                    Err("USB controller did not confirm close".into())
+                }
+            }
+            #[cfg(target_os = "macos")]
+            Self::Mac(port) => port.close().map_err(|e| e.to_string()),
+        }
+    }
+}
+impl UsbTransport for ProbeTransport {
+    fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+        match self {
+            Self::Android(usb) => usb.write(bytes),
+            #[cfg(target_os = "macos")]
+            Self::Mac(port) => {
+                println!("USB_TX {} completion=serial-write-only", hex(bytes));
+                port.write(bytes)
+            }
+        }
+    }
+    fn read(&mut self) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Android(usb) => usb.read(),
+            #[cfg(target_os = "macos")]
+            Self::Mac(port) => {
+                let bytes = port.read()?;
+                if !bytes.is_empty() {
+                    println!("SERIAL_RX {}", hex(&bytes));
+                }
+                Ok(bytes)
+            }
+        }
+    }
+}
+// The bridge can cancel at every bounded transport operation. Cleanup retains
+// the underlying port and runs without the cancellation gate before release.
+struct ControlledTransport {
+    inner: ProbeTransport,
+    cancelled: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+}
+impl ControlledTransport {
+    fn check(&self) -> Result<(), String> {
+        if self.cancelled.as_ref().is_some_and(|v| v.load(std::sync::atomic::Ordering::SeqCst)) {
+            Err("App cancelled the fresh VIN attempt".into())
+        } else { Ok(()) }
+    }
+    fn close(&mut self) -> Result<(), String> { self.inner.close() }
+}
+impl UsbTransport for ControlledTransport {
+    fn write(&mut self, bytes: &[u8]) -> Result<(), String> { self.check()?; self.inner.write(bytes) }
+    fn read(&mut self) -> Result<Vec<u8>, String> { self.check()?; self.inner.read() }
+}
 use tech2_emu::vin_probe::VinReply;
 #[cfg(test)]
 mod tests {
@@ -117,8 +180,20 @@ mod tests {
             .is_err());
     }
 }
+#[path = "nano_bridge/mod.rs"]
+mod ios_bridge;
 fn run() -> Result<(), String> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--ios-bridge-once") {
+        return ios_bridge::serve(&args[1..]);
+    }
+    run_probe(args, None)
+}
+fn run_probe(mut args: Vec<String>, cancelled: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>) -> Result<(), String> {
+    let direct = args.first().map(String::as_str) == Some("--port");
+    if direct {
+        args.remove(0);
+    }
     if !(args.len() == 2
         || (args.len() == 3
             && [
@@ -127,13 +202,14 @@ fn run() -> Result<(), String> {
                 "--receive-test",
                 "--hs-vin-check",
                 "--voltage-check",
+                "--hardware-reboot",
             ]
             .contains(&args[2].as_str())))
-        || args[0].len() != 32
-        || !args[0].bytes().all(|b| b.is_ascii_hexdigit())
+        || (!direct && (args[0].len() != 32 || !args[0].bytes().all(|b| b.is_ascii_hexdigit())))
+        || (!direct && args.get(2).map(String::as_str) == Some("--hardware-reboot"))
     {
         return Err(
-            "Usage: nano-usb-probe SESSION_TOKEN NEW_RESULT_PATH [--channel-test|--channel-test-sw|--receive-test|--hs-vin-check|--voltage-check]"
+            "Usage: nano-usb-probe SESSION_TOKEN NEW_RESULT_PATH [MODE] or nano-usb-probe --port /dev/cu.usbmodem... NEW_RESULT_PATH [--channel-test|--channel-test-sw|--receive-test|--hs-vin-check|--voltage-check|--hardware-reboot]"
                 .into(),
         );
     }
@@ -142,31 +218,49 @@ fn run() -> Result<(), String> {
         .create_new(true)
         .open(&args[1])
         .map_err(|e| e.to_string())?;
-    let stream = TcpStream::connect_timeout(
-        &SocketAddr::from(([127, 0, 0, 1], 35673)),
-        Duration::from_secs(3),
-    )
-    .map_err(|e| e.to_string())?;
-    stream
-        .set_read_timeout(Some(Duration::from_secs(2)))
+    let transport = if direct {
+        #[cfg(target_os = "macos")]
+        {
+            ProbeTransport::Mac(
+                tech2_emu::adapters::vcx_nano::serial_macos::Port::open(std::path::Path::new(
+                    &args[0],
+                ))
+                .map_err(|e| e.to_string())?,
+            )
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            return Err("Direct CDC port mode currently requires macOS".into());
+        }
+    } else {
+        let stream = TcpStream::connect_timeout(
+            &SocketAddr::from(([127, 0, 0, 1], 35673)),
+            Duration::from_secs(3),
+        )
         .map_err(|e| e.to_string())?;
-    stream
-        .set_write_timeout(Some(Duration::from_secs(2)))
-        .map_err(|e| e.to_string())?;
-    stream.set_nodelay(true).map_err(|e| e.to_string())?;
-    let mut r = BufReader::new(stream);
-    if command(&mut r, &format!("HELLO {}", args[0]))? != "READY adapter-only" {
-        return Err("USB app did not accept this session".into());
-    }
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .map_err(|e| e.to_string())?;
+        stream
+            .set_write_timeout(Some(Duration::from_secs(2)))
+            .map_err(|e| e.to_string())?;
+        stream.set_nodelay(true).map_err(|e| e.to_string())?;
+        let mut r = BufReader::new(stream);
+        if command(&mut r, &format!("HELLO {}", args[0]))? != "READY adapter-only" {
+            return Err("USB app did not accept this session".into());
+        }
+        ProbeTransport::Android(SocketUsb(r))
+    };
     let hs_vin = args.get(2).map(String::as_str) == Some("--hs-vin-check");
     let voltage_check = args.get(2).map(String::as_str) == Some("--voltage-check");
+    let hardware_reboot = args.get(2).map(String::as_str) == Some("--hardware-reboot");
     let probe_channel = u8::from(args.get(2).map(String::as_str) == Some("--channel-test-sw"));
     let mut dlc_voltage_mv = None;
     let receive_test = hs_vin || args.get(2).map(String::as_str) == Some("--receive-test");
     let vin_frames = RefCell::new(Vec::<Vec<u8>>::new());
     let mut vehicle_tx = 0;
     let mut vin_result = None;
-    let mut client = Client::new(SocketUsb(r));
+    let mut client = Client::new(ControlledTransport { inner: transport, cancelled });
     let mut counts = [0u64; 2];
     let mut ids = [BTreeMap::<u32, u64>::new(), BTreeMap::<u32, u64>::new()];
     let mut capture = OpenOptions::new()
@@ -231,7 +325,16 @@ fn run() -> Result<(), String> {
             info.hardware, info.firmware
         );
         let mut status = "identified";
-        if voltage_check {
+        if hardware_reboot {
+            // Exact adapter-only VCX_DEV_Reset command observed in the original
+            // SDK on this Nano. Acknowledgment does not establish cold readiness
+            // or loss of OBD power; re-open and test the channel independently.
+            let reply = client.exchange(&Frame::command(0x8d, &[]), &mut observed)?;
+            if reply.payload != [0] {
+                return Err(format!("Nano reboot rejected: {}", hex(&reply.payload)));
+            }
+            status = "adapter_reboot_acknowledged";
+        } else if voltage_check {
             // OEM VCX_DEV_GetDlcVol for OBD pin 16, captured with its decoded log.
             // This queries the adapter ADC; it does not transmit on the vehicle bus.
             let reply = client.exchange(&Frame::command(0x86, &[0x10]), &mut observed)?;
@@ -320,6 +423,7 @@ fn run() -> Result<(), String> {
     })();
     // Best-effort channel shutdown even when initialization or reception fails.
     // USB release alone does not establish that the adapter stopped its channels.
+    client.transport_mut().cancelled = None; // Cancellation cannot interrupt adapter cleanup.
     let mut cleanup_errors = vec![];
     for c in (0..2).rev() {
         if !attempted[c] {
@@ -340,11 +444,11 @@ fn run() -> Result<(), String> {
             }
         }
     }
-    let cleanup = command(&mut client.transport_mut().0, "QUIT");
+    let cleanup = client.transport_mut().close();
     drop(observed);
     // Save failures too: an empty result file hides the exact boundary where a
     // headless probe stopped. Keep the original error and cleanup separately.
-    let usb_closed = cleanup.as_deref() == Ok("CLOSED");
+    let usb_closed = cleanup.is_ok();
     let cleanup_ok = cleanup_errors.is_empty() && usb_closed;
     let error = result.as_ref().err().cloned().or_else(|| {
         if !cleanup_errors.is_empty() {
@@ -363,7 +467,7 @@ fn run() -> Result<(), String> {
         "CAN_RX_SUMMARY hs={} sw={} diagnostic_tx={vehicle_tx}",
         counts[0], counts[1]
     );
-    let json=serde_json::json!({"status":if error.is_some(){"failed"}else{status},"error":error,"hardware":info.map(|v| &v.hardware),"firmware":info.map(|v| &v.firmware),"vehicle_tx":vehicle_tx,"vin":vin_result,"dlc_voltage_mv":dlc_voltage_mv,"request_origin":if hs_vin {"host-transport-probe"}else{"none"},"origin":"android-direct-usb","channel_rx":counts,"channel_ids":ids,"channel_cleanup":cleanup_ok,"cleanup_errors":cleanup_errors,"usb_closed":usb_closed}).to_string()+"\n";
+    let json=serde_json::json!({"status":if error.is_some(){"failed"}else{status},"error":error,"hardware":info.map(|v| &v.hardware),"firmware":info.map(|v| &v.firmware),"vehicle_tx":vehicle_tx,"vin":vin_result,"dlc_voltage_mv":dlc_voltage_mv,"request_origin":if hs_vin {"host-transport-probe"}else{"none"},"origin":if direct {"macos-native-cdc-serial"}else{"android-direct-usb"},"channel_rx":counts,"channel_ids":ids,"channel_cleanup":cleanup_ok,"cleanup_errors":cleanup_errors,"usb_closed":usb_closed}).to_string()+"\n";
     output
         .write_all(json.as_bytes())
         .map_err(|e| e.to_string())?;

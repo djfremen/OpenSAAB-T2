@@ -52,6 +52,12 @@ pub struct Options {
     pub boot: Option<PathBuf>,
     pub opsys: Option<PathBuf>,
     pub config: Option<PathBuf>,
+    pub config_check: bool,
+    pub save_config: Option<PathBuf>,
+    pub config_edits: std::collections::BTreeMap<String,String>,
+    pub capture_directory: Option<PathBuf>,
+    pub capture_inserted: bool,
+    pub data_display: bool,
     pub output: PathBuf,
     pub max_insns: u64,
     pub warmup_insns: u64,
@@ -141,9 +147,11 @@ impl Options {
             boot: None,
             opsys: None,
             config: None,
+            config_check: false, save_config: None, config_edits: Default::default(),
+            capture_directory: None, capture_inserted: false, data_display: false,
             output: PathBuf::from("."),
             max_insns: crate::bus::MAX_INSNS_DEFAULT,
-            warmup_insns: 30_000_000,
+            warmup_insns: 80_000_000,
             target: HarnessTarget::Menus,
         };
         if let Some(v) = env("MAX_INSNS") {
@@ -160,6 +168,9 @@ impl Options {
             if !positional {
                 match arg.as_str() {
                     "--" => { positional = true; continue; }
+                    "--config-check" => { out.config_check=true; out.headless=true; continue; }
+                    "--capture-inserted" => { out.capture_inserted=true; continue; }
+                    "--data-display" => { out.data_display=true; continue; }
                     "--headless" | "-h" => { out.headless = true; continue; }
                     "--interactive-headless" => { out.interactive_headless = true; out.headless = true; continue; }
                     "--verbose" | "-v" => { out.verbose = true; continue; }
@@ -180,10 +191,16 @@ impl Options {
                     "--candi" => { out.candi = true; continue; }
                     "--ecm-information" => { out.ecm_information = true; continue; }
                     "--help" | "-help" => { out.help = true; continue; }
-                    "--candi-chipsoft-port" | "--candi-chipsoft-usb-token" | "--candi-j2534-adapter" | "--candi-nano-usb-token" | "--candi-nano-ssh" | "--candi-nano-control" | "--ibus-dtc" | "--vcx-ecu" | "--vcx-ssh" | "--vcx-ssh-control" | "--candi-firmware" | "--replay-keys" | "--boot" | "--opsys" | "--config" | "--output-dir" | "--max-insns" | "--warmup-insns" | "--harness-target" => {
+                    "--candi-chipsoft-port" | "--candi-chipsoft-usb-token" | "--candi-j2534-adapter" | "--candi-nano-usb-token" | "--candi-nano-ssh" | "--candi-nano-control" | "--ibus-dtc" | "--vcx-ecu" | "--vcx-ssh" | "--vcx-ssh-control" | "--candi-firmware" | "--replay-keys" | "--boot" | "--opsys" | "--config" | "--save-config" | "--edit-option" | "--capture-directory" | "--output-dir" | "--max-insns" | "--warmup-insns" | "--harness-target" => {
                         let value = args.next().filter(|v| !v.is_empty() && !v.starts_with("--"))
                             .ok_or_else(|| format!("{arg} requires a value"))?;
                         match arg.as_str() {
+                            "--save-config" => out.save_config=Some(value.into()),
+                            "--capture-directory" => out.capture_directory=Some(value.into()),
+                            "--edit-option" => {
+                                let (flag,v)=value.split_once('=').ok_or("--edit-option expects FLAG=value")?;
+                                if out.config_edits.insert(flag.to_ascii_uppercase(),v.into()).is_some(){return Err(format!("Repeated edit {flag}"));}
+                            },
                             "--candi-j2534-adapter" => out.candi_j2534_adapter = tech2_emu::vcx::J2534Adapter::parse(&value)?,
                             "--candi-nano-ssh" => out.candi_nano_ssh = Some(value),
                             "--candi-nano-usb-token" => out.candi_nano_usb_token = Some(value),
@@ -229,6 +246,11 @@ impl Options {
                 return Err("only one CARD_IMAGE may be specified".into());
             }
         }
+        if (out.config_check || out.save_config.is_some() || !out.config_edits.is_empty()) && out.config.is_none() {
+            return Err("Config checks/edits/saves require an explicit --config".into());
+        }
+        if !out.config_edits.is_empty() && out.save_config.is_none() { return Err("--edit-option requires --save-config".into()); }
+        if out.capture_inserted && out.capture_directory.is_none() { return Err("--capture-inserted requires --capture-directory".into()); }
         if local_j2534 {
             if !cfg!(windows) {
                 return Err("--candi-j2534-local requires Windows".into());
@@ -410,10 +432,10 @@ impl Options {
                     .into(),
             );
         }
-        if out.candi_j2534_adapter == tech2_emu::vcx::J2534Adapter::ChipsoftPro
+        if out.candi_j2534_adapter != tech2_emu::vcx::J2534Adapter::Nano
             && out.candi_nano_ssh.is_none()
         {
-            return Err("Chipsoft adapter requires the native SSH bridge".into());
+            return Err("Selected J2534 adapter requires the native bridge".into());
         }
         if let Some(target) = &out.candi_nano_ssh {
             if !out.candi_native_link || out.vcx_ssh.is_some() || out.ibus_dtc.is_some() {
@@ -442,6 +464,7 @@ impl Options {
 pub const HELP: &str = "Tech2 Hardware & Software Emulator
 Usage: tech2-emu [OPTIONS] [CARD_IMAGE]
   --ibus-dtc bcm|cim      Read VIN-1367 I-bus DTCs via host bridge (requires --vcx-ssh); no guest boot
+  --mdi-vin --output-dir NEW_DIRECTORY  Windows classic MDI host VIN read via Rust x86 worker
   --candi-j2534-local    Use the installed Windows driver locally (no SSH)
   --candi-nano-ssh HOST    Native raw CAN bridge through Windows J2534 (requires native link)
   --candi-chipsoft-seeds           Original firmware security collection; manual vehicle selection
@@ -450,7 +473,7 @@ Usage: tech2-emu [OPTIONS] [CARD_IMAGE]
   --candi-chipsoft-port PORT  Native CDC Chipsoft, interactive read diagnostics
   --candi-chipsoft-usb-token TOKEN  Direct Android Chipsoft USB; original firmware read-only
   --candi-seatbelt-audible Explicit constrained BCM seatbelt operation; requires per-run authority
-  --candi-j2534-adapter nano|chipsoft-pro Installed Windows driver profile; default nano
+  --candi-j2534-adapter nano|chipsoft-pro|mdi Installed Windows driver profile; default nano
   --candi-nano-usb-token TOKEN Android app loopback transport for native live harness
   --candi-nano-clear-dtc   Explicitly permit original firmware DTC clearing in USB dtc-link-1367 sessions
   --candi-nano-control PATH SSH multiplex control socket for native bridge
@@ -475,9 +498,16 @@ Usage: tech2-emu [OPTIONS] [CARD_IMAGE]
   --mock-vehicle           Unsupported: returns an explicit input error
   --boot PATH              Boot EPROM (default: eprom.bin)
   --opsys PATH             Download image (needed for research only)
+  --version               Show the packaged full version and architecture
+  --config-check          Validate a supplied OEM config without firmware or hardware
+  --save-config PATH      Lossless checked save with exact previous-byte backup
+  --edit-option FLAG=value  Edit a supported top-level option before saving
+  --capture-directory PATH  Seed separate ATA and pSOS capture storage
+  --capture-inserted      Insert slot-1 capture card (otherwise staged, POST uses RAM)
+  --data-display          Decode genuine firmware parameter hooks into JSON
   --config PATH            Tech2Win configuration
   --max-insns N            Positive instruction budget (default: 80000000)
-  --warmup-insns N         GUI warmup budget (default: 30000000)
+  --warmup-insns N         GUI warmup budget (default: 80000000)
   --output-dir PATH        Captures, tech2.log, and report.json (default: .)
   --help                  Show this help
 Exit status: 0 verified success, 1 guest failure, 2 input error,
@@ -920,4 +950,12 @@ mod cdc_tests {
             assert!(Options::parse(args, |_| None).is_err());
         }
     }
+}
+
+#[cfg(test)]
+mod recovered_options_tests {
+    use super::*;
+    fn parse(args:&[&str])->Result<Options,String>{Options::parse(args.iter().map(|s|s.to_string()), |_|None)}
+    #[test]fn config_only_operations_need_explicit_source_and_safe_edit_destination(){assert!(parse(&["--config-check"]).is_err());assert!(parse(&["--config","c.conf","--edit-option","-CB=0000ff"]).is_err());let o=parse(&["--config","c.conf","--save-config","c.conf","--edit-option","-PP="]).unwrap();assert_eq!(o.config_edits["-PP"],"");assert!(parse(&["--config","c","--save-config","c","--edit-option","-KP=R","--edit-option","-kp=L"]).is_err());}
+    #[test]fn capture_staging_and_insertion_are_explicit(){assert!(!parse(&["--capture-directory","captures"]).unwrap().capture_inserted);assert!(parse(&["--capture-inserted"]).is_err());assert!(parse(&["--capture-directory","captures","--capture-inserted","--data-display"]).unwrap().data_display);}
 }

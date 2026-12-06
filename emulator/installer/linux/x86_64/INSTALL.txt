@@ -1,0 +1,41 @@
+OpenSAAB Linux x86_64 0.2.0 preview — Android-reference interface
+
+Extract the archive, open a terminal in the extracted folder, and run:
+    python3 install.py
+Do not use sudo. Open OpenSAAB from your applications menu.
+
+Requires Linux x86_64, Python 3.9+, Tkinter, Pillow 9.1+ with ImageTk, and a graphical
+X11 desktop or XWayland session. On Arch/Omarchy the packages are tk and
+python-pillow; on Debian/Ubuntu they are python3-tk and python3-pil.imagetk.
+The installer checks these dependencies before changing an existing install.
+The manifest records the glibc requirement. No Rust compiler is required.
+
+Choose Firmware selection, then Import runtime folder to copy your existing
+runtime containing eprom.bin, opsys.dwn and candi.bin. If Saab NAO.bin is present,
+a verified copy is retained as your current diagnostic image. Existing installed
+runtime and logs are preserved. Firmware is not supplied with this package.
+Choose a diagnostic language and Download and use, or Use downloaded image.
+The app controls currently remain English, explicitly shown beside the selection.
+
+Choose Run without an adapter to start. S1–S4 follow the original firmware.
+EXIT goes back inside firmware. Keypad exposes all keys; Actions includes
+Expand screen / Show header. Console and Stop emulation are in App menu.
+Enter and arrows also navigate. Escape sends firmware EXIT. Close stops the app.
+
+This Linux preview is offline only. Connect and advanced diagnostic actions
+explain that the Linux adapter transport is not implemented; no adapter command
+is sent. Online reports and in-app updates are not implemented.
+
+Application: ~/.local/opt/opensaab
+Firmware:   ${XDG_DATA_HOME:-~/.local/share}/opensaab/runtime and /firmware
+Logs:       ${XDG_DATA_HOME:-~/.local/share}/opensaab/runs
+
+Run python3 install.py again to repair/update the application.
+Run python3 install.py --uninstall to remove it.
+Both operations preserve firmware, selected language and session logs.
+CLI import remains available: opensaab --import-runtime /path/to/firmware
+
+Source: https://github.com/djfremen/OpenSAAB (see build.json for revision).
+An engine_provenance record means the engine is reused from the recorded,
+manifest-verified earlier Linux package; the new shell has its own source pin.
+See bundled LICENSE, LICENSING.md and third-party license texts.

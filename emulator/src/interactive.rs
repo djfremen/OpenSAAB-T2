@@ -109,6 +109,13 @@ impl<'a> Session<'a> {
             self.next_frame = now + Duration::from_millis(if bus.pending_candi.is_some() && !bus.demand_boot_complete { 150 } else { 33 });
             // Publish by rename so a reader never sees a partially written PPM.
             self.frame.publish(bus, self.dir)?;
+            let status=bus.connection_snapshot(self.live);
+            fs::write(self.dir.join("connection-status.json.tmp"),serde_json::to_vec_pretty(&status)?)?;
+            fs::rename(self.dir.join("connection-status.json.tmp"),self.dir.join("connection-status.json"))?;
+            if let Some(display)=&bus.firmware_display {
+                fs::write(self.dir.join("host-display.json.tmp"),serde_json::to_vec_pretty(&display.snapshot())?)?;
+                fs::rename(self.dir.join("host-display.json.tmp"),self.dir.join("host-display.json"))?;
+            }
             let screen = bus.screen_text();
             if screen != self.screen {
                 fs::write(self.dir.join("screen.txt.tmp"), &screen)?;
@@ -120,7 +127,7 @@ impl<'a> Session<'a> {
                 self.screen = screen;
             }
             if self.waiting.is_none() {
-                if let Some(reason) = recovery::unavailable_reason(&self.screen).filter(|_| !self.live) {
+                if let Some(reason) = recovery::automatic_reason(bus, self.live) {
                     let checking = self.screen.to_ascii_lowercase().contains("checking") && self.screen.to_ascii_lowercase().contains("working");
                     let demand = bus.pending_candi.is_some() || bus.demand_boot_complete;
                     let give_connection_time = checking && demand && (bus.demand_guest_init.is_some() || now.duration_since(*self.connection_wait.get_or_insert(now)) < Duration::from_secs(30));

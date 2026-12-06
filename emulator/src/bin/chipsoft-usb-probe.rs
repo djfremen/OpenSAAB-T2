@@ -89,7 +89,9 @@ fn run() -> Result<(), String> {
     let mut empty_statuses = 0;
     let mut channel_cleanup = true;
     if receive && operation.is_ok() {
-        use tech2_emu::chipsoft_channel::{command, decode_read, setup, words, Client, PROTOCOLS};
+        use tech2_emu::chipsoft_channel::{
+            command, decode_read, disconnect, setup, terminate, words, Client, PROTOCOLS,
+        };
         let mut c = Client::new(usb);
         let mut opened = [false; 2];
         let channel_result = (|| -> Result<(), String> {
@@ -178,11 +180,11 @@ fn run() -> Result<(), String> {
             Ok(())
         })();
         for i in (0..2).rev() {
-            if opened[i] && c.checked(&command(5, words(&[PROTOCOLS[i]]))).is_err() {
+            if opened[i] && c.checked(&disconnect(PROTOCOLS[i])).is_err() {
                 channel_cleanup = false;
             }
         }
-        if c.checked(&command(0x20, vec![])).is_err() {
+        if c.checked(&terminate()).is_err() {
             channel_cleanup = false;
         }
         usb = c.transport;

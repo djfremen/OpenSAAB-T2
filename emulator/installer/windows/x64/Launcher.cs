@@ -9,8 +9,9 @@ using System.Threading.Tasks;
 using System.Threading;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("0.2.18.5")]
-[assembly: System.Reflection.AssemblyFileVersion("0.2.18.5")]
+[assembly: System.Reflection.AssemblyVersion("0.2.30.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.2.30.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.2.30-preview.1")]
 
 static class Launcher
 {
@@ -96,49 +97,50 @@ sealed partial class SessionWindow : Form
     static readonly Color Background = ColorTranslator.FromHtml("#0d1620"), Foreground = ColorTranslator.FromHtml("#edf4fa");
     readonly string root = AppDomain.CurrentDomain.BaseDirectory;
     readonly string state = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"OpenSAAB\WindowsData");
-    FirmwareStore firmware; EmulatorSession session; AdapterProfile adapter; bool busy, closing, expanded, portrait; bool ended;
+    FirmwareStore firmware; EmulatorSession session; AdapterProfile adapter; bool busy, closing, expanded, portrait, keypadVisible; bool ended;
     WindowsTransport transport = TransportPlan.Default;
+    bool transportSelected;
     ChipsoftSessionMode mode = SessionMode.Default;
-    readonly TableLayoutPanel layout = new TableLayoutPanel(), rail = new TableLayoutPanel(), main = new TableLayoutPanel();
+    readonly TableLayoutPanel layout = new TableLayoutPanel(), rail = new TableLayoutPanel(), main = new TableLayoutPanel(), emulatorColumn = new TableLayoutPanel(), keypadPanel = new TableLayoutPanel();
     readonly LcdView lcd = new LcdView(); readonly Label status = new Label(), vehicle = new Label(), selection = new Label();
-    readonly Button connect, offline, menuButton; Button securityButton; DateTime securityPoll=DateTime.MinValue; SecurityStatus securityView=SecurityStatus.Evaluate(null,null,DateTimeOffset.UtcNow,null); readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 50 };
+    readonly Button connect, offline, menuButton; Button securityButton, keypadToggleButton; DateTime securityPoll=DateTime.MinValue; SecurityStatus securityView=SecurityStatus.Evaluate(null,null,DateTimeOffset.UtcNow,null); readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 50 };
     string recentConsole = "", lastReport = "", vin = "", engineCodes = ""; Point down; Stopwatch held = new Stopwatch();
     public SessionWindow()
     {
-        Text = ProductIdentity.ProgramName;
+        Text = ProgramIdentity.DisplayName;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Background;
         ForeColor = Foreground;
-        Font = new Font("Segoe UI", 11);
+        Font = new Font("Segoe UI", 10.5f);
         ClientSize = new Size(Math.Min(1050, Screen.PrimaryScreen.WorkingArea.Width - 60), Math.Min(720, Screen.PrimaryScreen.WorkingArea.Height - 80));
         MinimumSize = new Size(500, 600);
         StartPosition = FormStartPosition.CenterScreen;
         KeyPreview = true;
         Directory.CreateDirectory(state);
-        mode = SessionMode.Load(state);
+        mode = SessionMode.Default; // Normal connections ignore legacy Read-only preferences.
         firmware = new FirmwareStore(root, state);
         layout.Dock = DockStyle.Fill;
         layout.Padding = new Padding(8);
         var shell = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
         shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
+        shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
         shell.Controls.Add(layout, 0, 0);
         shell.Controls.Add(Button("Donate · Support OpenSAAB", ProjectSupport), 0, 1);
         Controls.Add(shell);
         rail.Dock = DockStyle.Fill;
         rail.ColumnCount = 1;
-        rail.RowCount = 9;
+        rail.RowCount = 10;
         rail.Padding = new Padding(4);
         rail.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        foreach (int height in new[] { 58, 88, 120, 68, 48, 48, 62, 48 })
+        foreach (int height in new[] { 46, 72, 40, 72, 92, 42, 40, 52, 40 })
             rail.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
         rail.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var title = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1 };
-        title.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48));
+        title.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40));
         title.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        title.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48));
-        var brand = Label(ProductIdentity.ProgramName);
+        title.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40));
+        var brand = Label(ProgramIdentity.DisplayName);
         brand.Padding = Padding.Empty;
         brand.Font = new Font(Font.FontFamily, 11, FontStyle.Bold);
         var logo = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, AccessibleName = "OpenSAAB logo" };
@@ -152,40 +154,76 @@ sealed partial class SessionWindow : Form
         rail.Controls.Add(title, 0, 0);
         StyleLabel(vehicle);
         vehicle.Text = "Connect an adapter to identify your vehicle";
-        rail.Controls.Add(vehicle, 0, 1);
+        rail.Controls.Add(vehicle, 0, 3);
         StyleLabel(status);
         status.Text = "Ready — connect an adapter or explore offline";
         status.ForeColor = ColorTranslator.FromHtml("#9bcbea");
-        rail.Controls.Add(status, 0, 2);
+        rail.Controls.Add(status, 0, 4);
         connect = Button("Connect and start", async () => await ChooseConnection(), true);
-        rail.Controls.Add(connect, 0, 4);
+        var sessionInformation=Label("Full session · Vehicle changes possible");
+        rail.Controls.Add(sessionInformation,0,1);
+        rail.Controls.Add(connect, 0, 2);
         offline = Button("Run without an adapter", async () => { adapter = null; vin = ""; ClearBluetoothVehicle(); await Start(false); });
-        rail.Controls.Add(offline, 0, 5);
+        rail.Controls.Add(offline, 0, 6);
         StyleLabel(selection);
         selection.Font = new Font(Font.FontFamily, 9);
-        rail.Controls.Add(selection, 0, 6);
-        rail.Controls.Add(Button("Firmware selection", FirmwareDialog), 0, 7);
-        securityButton=Button("Security: [N/A]",()=>{if(securityView.State=="PRE_AUTH")SecurityAction();else SecurityDetails();});
-        rail.Controls.Add(securityButton,0,3);
-        main.Dock = DockStyle.Fill;
-        main.ColumnCount = 1;
-        main.RowCount = 4;
-        main.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        main.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        main.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
-        main.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
-        main.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+        rail.Controls.Add(selection, 0, 7);
+        rail.Controls.Add(Button("Firmware selection", FirmwareDialog), 0, 8);
+        securityButton=Button("Security: [N/A]",SecurityAction);
+        rail.Controls.Add(securityButton,0,5);
+        emulatorColumn.Dock = DockStyle.Fill;
+        emulatorColumn.ColumnCount = 1;
+        emulatorColumn.RowCount = 4;
+        emulatorColumn.Margin = Padding.Empty;
+        emulatorColumn.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        emulatorColumn.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        emulatorColumn.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+        emulatorColumn.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+        emulatorColumn.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
         lcd.Dock = DockStyle.Fill;
         lcd.Margin = new Padding(4);
-        main.Controls.Add(lcd, 0, 0);
-        main.Controls.Add(Row(new[] { "S1", "S2", "S3", "S4" }, new Action[] { () => Key(0x0a), () => Key(6), () => Key(7), () => Key(8) }), 0, 1);
-        var hint = Label("Scroll / swipe ↑ ↓ · Hold for ENTER · EXIT goes back");
+        emulatorColumn.Controls.Add(lcd, 0, 0);
+        emulatorColumn.Controls.Add(Row(new[] { "S1", "S2", "S3", "S4" }, new Action[] { () => Key(0x0a), () => Key(6), () => Key(7), () => Key(8) }), 0, 1);
+        var hint = Label("Scroll / swipe ↑ ↓ · Hold for ENTER · Click LCD softkeys or S1–S4 · EXIT goes back");
         hint.Padding = Padding.Empty;
         hint.Margin = Padding.Empty;
         hint.Font = new Font(Font.FontFamily, 9);
         hint.TextAlign = ContentAlignment.MiddleCenter;
-        main.Controls.Add(hint, 0, 2);
-        main.Controls.Add(Row(new[] { "EXIT", "Keypad", "Actions" }, new Action[] { () => Key(1), Keypad, Actions }), 0, 3);
+        emulatorColumn.Controls.Add(hint, 0, 2);
+        var controlsRow = Row(new[] { "EXIT", "Keypad", "Actions" }, new Action[] { () => Key(1), Keypad, Actions });
+        keypadToggleButton = (Button)controlsRow.Controls[1];
+        emulatorColumn.Controls.Add(controlsRow, 0, 3);
+        keypadPanel.Dock = DockStyle.Fill;
+        keypadPanel.ColumnCount = 3;
+        keypadPanel.RowCount = 7;
+        keypadPanel.Padding = new Padding(6);
+        keypadPanel.Margin = new Padding(6, 4, 0, 0);
+        keypadPanel.BackColor = ColorTranslator.FromHtml("#111d2a");
+        keypadPanel.Visible = false;
+        string[] kpNames = { "HELP", "↑", "YES", "←", "ENTER", "→", "", "↓", "NO", "F0", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9" };
+        int[] kpCodes = { 25, 9, 14, 11, 16, 13, -1, 12, 20, 24, 4, 19, 23, 3, 18, 22, 2, 17, 21 };
+        for (int i = 0; i < 3; i++)
+            keypadPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+        for (int i = 0; i < 7; i++)
+            keypadPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        for (int i = 0; i < kpNames.Length; i++)
+        {
+            int c = kpCodes[i];
+            if (c >= 0)
+            {
+                var kb = Button(kpNames[i], () => Key(c));
+                kb.MinimumSize = new Size(32, 30);
+                keypadPanel.Controls.Add(kb, i % 3, i / 3);
+            }
+        }
+        main.Dock = DockStyle.Fill;
+        main.ColumnCount = 2;
+        main.RowCount = 1;
+        main.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        main.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 0));
+        main.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        main.Controls.Add(emulatorColumn, 0, 0);
+        main.Controls.Add(keypadPanel, 1, 0);
         lcd.MouseDown += delegate (object sender, MouseEventArgs e)
         {
             down = e.Location;
@@ -196,10 +234,22 @@ sealed partial class SessionWindow : Form
         {
             held.Stop();
             int delta = e.Y - down.Y;
+            int dx = e.X - down.X;
             if (Math.Abs(delta) > 35)
                 Key(delta < 0 ? 9 : 12);
             else if (held.ElapsedMilliseconds >= 450)
                 Key(16);
+            else if (Math.Abs(delta) < 12 && Math.Abs(dx) < 12 && lcd.Frame != null && lcd.Width > 0 && lcd.Height > 0)
+            {
+                float scale = Math.Min(lcd.Width / 320f, lcd.Height / 240f);
+                float w = 320f * scale, h = 240f * scale;
+                float x0 = (lcd.Width - w) / 2f, y0 = (lcd.Height - h) / 2f;
+                if (e.X >= x0 && e.X <= x0 + w && e.Y >= y0 + h * (212f / 240f) && e.Y <= y0 + h)
+                {
+                    int col = Math.Min(3, Math.Max(0, (int)(((e.X - x0) / w) * 4)));
+                    Key(new[] { 10, 6, 7, 8 }[col]);
+                }
+            }
         };
         lcd.MouseWheel += delegate (object sender, MouseEventArgs e)
         {
@@ -233,19 +283,34 @@ sealed partial class SessionWindow : Form
                 spec = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<System.Collections.Generic.Dictionary<string, object>>(reader.ReadToEnd());
             var branding = (System.Collections.Generic.Dictionary<string, object>)spec["branding"];
             var s = (System.Collections.Generic.Dictionary<string, object>)branding["support"];
-            using (var dialog = new Form { Text = (string)s["title"], Size = new Size(510, 430), MinimumSize = new Size(510, 430), StartPosition = FormStartPosition.CenterParent, BackColor = Background, ForeColor = Foreground }) {
-                var text = new TextBox { Text = (string)s["message"] + "\r\n\r\n" + (string)s["external"] + "\r\nKo-fi: " + (string)s["url"], Multiline = true, ReadOnly = true, TabStop = false, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical, BackColor = Background, ForeColor = Foreground, BorderStyle = BorderStyle.None, Font = Font };
-                var buttons = Row(new[] { (string)s["donate"], (string)s["close"] }, new Action[] { () => { if ((string)s["url"] == "https://ko-fi.com/djfremen") { Process.Start(new ProcessStartInfo((string)s["url"]) { UseShellExecute = true }); dialog.Close(); } }, () => dialog.Close() });
-                buttons.Dock = DockStyle.Bottom; buttons.Height = 64;
+            using (var dialog = new Form { Text = (string)s["title"], Size = new Size(510, 530), MinimumSize = new Size(360, 430), StartPosition = FormStartPosition.CenterParent, BackColor = Background, ForeColor = Foreground }) {
+                var text = new TextBox { Text = (string)s["message"] + "\r\n\r\n" + (string)s["external"] + "\r\nKo-fi: " + (string)s["url"] + "\r\n\r\n" + (string)s["community_message"], Multiline = true, ReadOnly = true, TabStop = false, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical, BackColor = Background, ForeColor = Foreground, BorderStyle = BorderStyle.None, Font = Font };
+                var buttons = new TableLayoutPanel { Dock = DockStyle.Bottom, ColumnCount = 1, RowCount = 3, Height = 168, Margin = Padding.Empty };
+                buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                for (int i = 0; i < 3; i++) buttons.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 3));
+                buttons.Controls.Add(Button((string)s["donate"], () => { if ((string)s["url"] == "https://ko-fi.com/djfremen") { Process.Start(new ProcessStartInfo((string)s["url"]) { UseShellExecute = true }); dialog.Close(); } }), 0, 0);
+                buttons.Controls.Add(Button((string)s["community_label"], () => { if ((string)s["community_url"] == "https://discord.gg/FxnFe8vQht") { Process.Start(new ProcessStartInfo((string)s["community_url"]) { UseShellExecute = true }); dialog.Close(); } }), 0, 1);
+                buttons.Controls.Add(Button((string)s["close"], () => dialog.Close()), 0, 2);
                 dialog.Padding = new Padding(16); dialog.Controls.Add(text); dialog.Controls.Add(buttons); dialog.ShowDialog(this);
             }
         } catch (Exception e) { Error(e); }
     }
     void Arrange()
     {
+        keypadPanel.Visible = keypadVisible;
+        if (main.ColumnStyles.Count >= 2)
+            main.ColumnStyles[1].Width = keypadVisible ? 192 : 0;
+        if (keypadToggleButton != null)
+        {
+            keypadToggleButton.BackColor = ColorTranslator.FromHtml(keypadVisible ? "#264059" : "#1b2b3b");
+            keypadToggleButton.FlatAppearance.BorderColor = ColorTranslator.FromHtml(keypadVisible ? "#4382aa" : "#3b4c5e");
+        }
         bool next = !expanded && !(ClientSize.Width >= 720 && ClientSize.Width > ClientSize.Height);
         if (layout.Controls.Count > 0 && next == portrait && rail.Visible == !expanded)
+        {
+            lcd.Invalidate();
             return;
+        }
         portrait = next;
         layout.SuspendLayout();
         layout.Controls.Clear();
@@ -257,7 +322,7 @@ sealed partial class SessionWindow : Form
         if (portrait)
         {
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 280));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 210));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             rail.AutoScroll = true;
             layout.Controls.Add(rail, 0, 0);
@@ -273,6 +338,7 @@ sealed partial class SessionWindow : Form
             layout.Controls.Add(main, 1, 0);
         }
         layout.ResumeLayout();
+        lcd.Invalidate();
     }
     void StyleLabel(Label l)
     {
@@ -290,7 +356,7 @@ sealed partial class SessionWindow : Form
     }
     Button Button(string text, Action action, bool primary = false)
     {
-        var b = new Button { Text = text, Dock = DockStyle.Fill, FlatStyle = FlatStyle.Flat, BackColor = ColorTranslator.FromHtml(primary ? "#205c83" : "#1b2b3b"), ForeColor = Foreground, Margin = new Padding(3), MinimumSize = new Size(40, 40), UseVisualStyleBackColor = false };
+        var b = new Button { Text = text, Dock = DockStyle.Fill, FlatStyle = FlatStyle.Flat, BackColor = ColorTranslator.FromHtml(primary ? "#205c83" : "#1b2b3b"), ForeColor = Foreground, Margin = new Padding(2), MinimumSize = new Size(36, 34), UseVisualStyleBackColor = false };
         b.FlatAppearance.BorderColor = ColorTranslator.FromHtml(primary ? "#4382aa" : "#3b4c5e");
         b.Click += delegate
         {
@@ -358,6 +424,8 @@ sealed partial class SessionWindow : Form
         SetBusy(true);
         try
         {
+            if(live && TransportPlan.IsJ2534(transport) && mode != ChipsoftSessionMode.ReadOnly)throw new InvalidOperationException("Full session is unavailable on this J2534 binding. Use a supported direct USB adapter. No connection was opened.");
+            TransportPlan.RequireFirmwareTransport(live, transport);
             await Stop();
             if (firmware.Missing() != "")
             {
@@ -367,10 +435,10 @@ sealed partial class SessionWindow : Form
             lcd.Caption = null;
             lcd.Replace(null);
             session = new EmulatorSession();
-            session.Start(root, state, firmware, live ? adapter.Id : null, transport, live ? adapter.Port : null, live ? adapter.Driver : null, transport == WindowsTransport.VendorJ2534 ? ChipsoftSessionMode.ReadOnly : mode, freshSecurity);
+            session.Start(root, state, firmware, live ? adapter.Id : null, transport, live ? adapter.Port : null, live ? adapter.Driver : null, mode, freshSecurity);
             ended = false;
             connect.Visible = offline.Visible = false;
-            status.Text = live ? adapter.Name + " · " + TransportPlan.Label(transport) + " · " + SessionMode.Label(transport == WindowsTransport.VendorJ2534 ? ChipsoftSessionMode.ReadOnly : mode) : "Emulation mode · Offline · No vehicle connection";
+            status.Text = live ? adapter.Name + " · " + TransportPlan.Label(transport) + " · " + SessionMode.Label(mode) : "Emulation mode · Offline · No vehicle connection";
             vehicle.Text = live ? (vin != "" ? "VIN " + vin + (engineCodes == "" ? "" : "\n" + engineCodes) : "VIN not yet verified") : "Offline exploration · No vehicle connected";
         }
         catch (Exception e) { if (session != null) { session.Dispose(); session = null; } Error(e); }
@@ -388,7 +456,7 @@ sealed partial class SessionWindow : Form
             ClearBluetoothVehicle();
             engineCodes = "";
             status.Text = "Looking for an adapter…";
-            var devices = await Task.Run(() => AdapterProfile.Detect());
+            var devices = await Task.Run(() => AdapterProfile.Detect(root));
             if (devices.Length == 0)
             {
                 status.Text = "No supported USB adapter detected. Connect Chipsoft Pro or VCX Nano, then retry.";
@@ -397,9 +465,11 @@ sealed partial class SessionWindow : Form
             adapter = devices.Length == 1 ? devices[0] : ChooseAdapter(devices);
             if (adapter == null)
                 return;
+            if (!transportSelected) transport = adapter.Id == "nano" ? WindowsTransport.OpenVcxJ2534 : TransportPlan.Default;
+            if(TransportPlan.IsJ2534(transport) && mode != ChipsoftSessionMode.ReadOnly){status.Text="Full session is unavailable for this adapter binding. Use a supported direct USB adapter. No connection was opened.";return;}
             if (adapter.Id == "nano")
             {
-                // Reject an incompatible transport before touching vendor hardware.
+                // Reject an incompatible transport before touching driver hardware.
                 TransportPlan.Arguments(adapter.Id, adapter.Port, transport);
                 status.Text = "VCX Nano candidate · Verifying adapter identity…";
                 var identity = await AdapterProbe.Run(root, state, adapter, false, transport, true);
@@ -419,7 +489,15 @@ sealed partial class SessionWindow : Form
             // Do not run an extra OEM-only diagnostic session before an A/B firmware test.
             // The existing standalone OEM DTC reader remains available through Actions.
             engineCodes = "Transport comparison · Select DTCs in the firmware";
-            ready = true;
+            if (transport == WindowsTransport.OpenVcxJ2534)
+            {
+                engineCodes = "Vehicle identified · Adapter connection closed";
+                vehicle.Text = "VIN " + vin + "\n" + engineCodes;
+                status.Text = "Vehicle identified · Adapter connection closed. " + NanoProviderSelection.FirmwareUnavailable;
+                lcd.Caption = "Vehicle identified · No firmware session";
+                lcd.Replace(null);
+            }
+            else ready = true;
         }
         catch (Exception e) { Error(e); }
         finally { SetBusy(false); }
@@ -555,24 +633,8 @@ sealed partial class SessionWindow : Form
     }
     void Keypad()
     {
-        using (var f = Dialog("Keypad", 390, 450))
-        {
-            var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 7, Padding = new Padding(8) };
-            string[] names = { "HELP", "↑", "YES", "←", "ENTER", "→", "", "↓", "NO", "F0", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9" };
-            int[] codes = { 25, 9, 14, 11, 16, 13, -1, 12, 20, 24, 4, 19, 23, 3, 18, 22, 2, 17, 21 };
-            for (int i = 0; i < 3; i++)
-                grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
-            for (int i = 0; i < 7; i++)
-                grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 7));
-            for (int i = 0; i < names.Length; i++)
-            {
-                int c = codes[i];
-                if (c >= 0)
-                    grid.Controls.Add(Button(names[i], () => Key(c)), i % 3, i / 3);
-            }
-            f.Controls.Add(grid);
-            f.ShowDialog(this);
-        }
+        keypadVisible = !keypadVisible;
+        Arrange();
     }
     void Popup(string[] labels, Action[] actions)
     {
@@ -607,32 +669,19 @@ sealed partial class SessionWindow : Form
     }
     void AdapterTools()
     {
-        var labels=new System.Collections.Generic.List<string>(new[] { "Transport: " + TransportPlan.Label(transport), "Use OpenSAAB direct USB/CDC (default)", "Use " + TransportPlan.OemComparisonLabel + " (vendor J2534)", "Session mode: " + SessionMode.Label(transport == WindowsTransport.VendorJ2534 ? ChipsoftSessionMode.ReadOnly : mode), "Security Access Password", "Collect fresh security data", "About transport comparison" }); var actions=new System.Collections.Generic.List<Action>(new Action[] {
-            () => { }, () => SelectTransport(WindowsTransport.ChipsoftDirect), () => SelectTransport(WindowsTransport.VendorJ2534), SelectSessionMode, PasswordSettings, BeginFreshSecurity,
-            () => TextDialog("Transport comparison", "OpenSAAB direct USB/CDC is the default and the supported route. " + TransportPlan.OemComparisonLabel + " is for internal A/B testing against the vendor stack only; it is not a supported adapter path.\r\n\r\nThe x64 app starts an x86 helper for the manufacturer's 32-bit J2534 DLL. Direct USB/CDC uses OpenSAAB's shared Chipsoft backend and is Chipsoft-only.\r\n\r\nEach session stays on its selected path; missing drivers do not cause fallback. Stop emulation before changing transport. The direct route offers Full native control, Read-only diagnostics and Collect security seeds. The OEM comparison stays read-only. A local gate rejection is not an ECU rejection. Direct security collection, API processing, response import and firmware resume use the shared security workflow.\r\n\r\nConnect reads the VIN, then starts firmware without an automatic DTC probe. Each run saves transport.json with the selected route, firmware and executable hashes. The standalone DTC shortcut requires the OEM path.")
+        var labels=new System.Collections.Generic.List<string>(new[] { "Transport: " + TransportPlan.Label(transport), "Use OpenSAAB direct USB/CDC (default)", "Use OpenVCX Nano (HS-CAN VIN preview)", "Use " + TransportPlan.OemComparisonLabel + " (vendor J2534)", "Collect fresh security data", "About transport comparison" }); var actions=new System.Collections.Generic.List<Action>(new Action[] {
+            () => { }, () => SelectTransport(WindowsTransport.ChipsoftDirect), () => SelectTransport(WindowsTransport.OpenVcxJ2534), () => SelectTransport(WindowsTransport.VendorJ2534), BeginFreshSecurity,
+            () => TextDialog("Transport comparison", "Chipsoft uses OpenSAAB direct USB/CDC by default. Nano defaults to the bundled OpenVCX HS-CAN VIN preview. " + TransportPlan.OemComparisonLabel + " is for internal A/B testing against the vendor stack only; it is not a supported adapter path.\r\n\r\nThe x64 app starts an x86 helper for the manufacturer's 32-bit J2534 DLL. Direct USB/CDC uses OpenSAAB's shared Chipsoft backend and is Chipsoft-only.\r\n\r\nEach session stays on its selected path; missing drivers do not cause fallback. Stop emulation before changing transport. The normal direct route uses Full session; security collection is a separate explicit workflow. The OEM comparison stays read-only. A local gate rejection is not an ECU rejection. Direct security collection, API processing, response import and firmware resume use the shared security workflow.\r\n\r\nOpenVCX reads a fresh VIN and closes the adapter. Firmware transport is unavailable on that route because Saab single-wire CAN remains unqualified. The separately selected OEM comparison retains its firmware bridge. Each run saves transport.json with the selected route, firmware and executable hashes. The standalone DTC shortcut requires the OEM path.")
         });
-        if(PreviewSecurityNoPrompt){labels.RemoveAt(4);actions.RemoveAt(4);}
         Popup(labels.ToArray(),actions.ToArray());
     }
     void SelectTransport(WindowsTransport choice)
     {
         if (busy || Running) { TextDialog("Transport", "Stop the current operation from App menu before changing transport."); return; }
-        transport = choice;
+        transport = choice; transportSelected = true;
         adapter = null; vin = ""; engineCodes = "";
         vehicle.Text = "Connect an adapter to identify your vehicle";
-        status.Text = TransportPlan.Label(transport) + " · Ready · " + SessionMode.Label(transport == WindowsTransport.VendorJ2534 ? ChipsoftSessionMode.ReadOnly : mode);
-    }
-    void SelectSessionMode()
-    {
-        if (busy || Running) { TextDialog("Session mode", "Stop emulation before changing the session mode."); return; }
-        if (transport == WindowsTransport.VendorJ2534) { TextDialog("Session mode", "The OEM comparison route stays read-only. Select direct USB/CDC for seed collection or full native control."); return; }
-        Popup(new[] { "Full native control (default)", "Read-only diagnostics", "Collect security seeds" }, new Action[] {
-            () => SetSessionMode(ChipsoftSessionMode.FullNative), () => SetSessionMode(ChipsoftSessionMode.ReadOnly), () => SetSessionMode(ChipsoftSessionMode.Seeds)
-        });
-    }
-    void SetSessionMode(ChipsoftSessionMode choice)
-    {
-        mode = choice; SessionMode.Save(state, mode); status.Text = SessionMode.Label(mode) + " · Ready";
+        status.Text = TransportPlan.Label(transport) + " · Ready · " + SessionMode.Label(mode);
     }
     void CollectSecuritySeeds() { BeginFreshSecurity(); }
     void AppMenu()

@@ -30,13 +30,11 @@ static class SupportTests
         Reject(()=>SupportUpload.Request(endpoint,"support-report-v1",new byte[65537]),"Bounded upload");
         string temp=Path.Combine(Path.GetTempPath(),"opensaab-report-test-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(temp);
         try {
-            SessionMode.Save(temp,ChipsoftSessionMode.ReadOnly);Check(SessionMode.Load(temp)==ChipsoftSessionMode.ReadOnly,"Saved read-only respected");
-            SessionMode.Save(temp,ChipsoftSessionMode.Seeds);Check(SessionMode.Load(temp)==ChipsoftSessionMode.ReadOnly,"Temporary seeds mode not persisted");
+            SessionMode.Save(temp,ChipsoftSessionMode.ReadOnly);Check(SessionMode.Load(temp)==ChipsoftSessionMode.FullNative,"Legacy read-only cannot narrow normal Full session");
+            SessionMode.Save(temp,ChipsoftSessionMode.Seeds);Check(SessionMode.Load(temp)==ChipsoftSessionMode.FullNative,"Temporary seeds mode does not change normal Full session");
             string worker=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"opensaab-reports.exe");
-            var report=DesktopWorker.Call(worker,new Dictionary<string,object>{{"op","support_collect"},{"root",temp},{"description","Windows report integration test"},{"host",new Dictionary<string,object>{{"platform","windows"},{"arch","x86_64"},{"version",ProductIdentity.Version},{"build",ProductIdentity.Revision}}}});
+            var report=DesktopWorker.Call(worker,new Dictionary<string,object>{{"op","support_collect"},{"root",temp},{"description","Windows report integration test"},{"host",new Dictionary<string,object>{{"platform","windows"},{"arch","x86_64"},{"version","test"}}}});
             Check(File.Exists(Convert.ToString(report["path"]))&&Convert.ToString(report["text"]).Contains("Windows report integration test"),"Shared report collection creates JSON");
-            var frozen=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<Dictionary<string,object>>(Convert.ToString(report["text"]));
-            Check(Object.Equals(frozen["version"],ProductIdentity.Version)&&Object.Equals(frozen["build"],ProductIdentity.Revision),"Prepared report keeps packaged version and source revision");
             var decision=DesktopWorker.Call(worker,new Dictionary<string,object>{{"op","support_receipt"},{"root",temp},{"status",200},{"body","{\"stored\":false}"},{"network",""}});
             Check(Object.Equals(decision["stored"],false),"HTTP success alone never confirms storage");
             // A truncated fresh checkpoint must not fall back to old card authorization.

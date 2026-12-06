@@ -1,4 +1,29 @@
-# Windows preview 0.2.17 — native Bluetooth candidate
+# Windows preview 0.2.18 — Nano driver candidate
+
+This private preview adds an explicit OpenVCX32 Nano provider alongside the
+existing VXDIAG OEM J2534 comparison. The x64 shell uses an x86 helper for each
+provider. Driver selection, absolute DLL path and SHA-256 must agree in adapter
+identity, VIN discovery and any firmware bridge; failure never selects another
+driver automatically. The bundled OpenVCX provider uses a separately documented
+normal-DH session variant and retains its LGPL source, notices and matching
+source archive. It is distinct from the exact M4 binary previously tested.
+
+OpenVCX is limited here to fresh HS-CAN VIN identification. Its current normal
+driver rejects the Saab pin-1 route required by our two-channel firmware bridge.
+After confirmed discovery cleanup, show the fresh vehicle identity and explain
+that firmware transport is unavailable on this provider. Do not start an
+offline session as a connected substitute. Select the OEM comparison explicitly
+for its existing firmware path; that route retains its own qualification limits.
+
+The earlier EliteBook 0.2.16 GUI VIN and limited firmware-handoff findings,
+Windows 10 build 19045, the native M4 software-restart result, and pending
+physical power-loss/live-car tests are recorded in
+[the EliteBook findings](../../../docs/adapters/NANO_WINDOWS_ELITEBOOK_FINDINGS_2026-10-04.md).
+Building this preview does not qualify its installed UI or live Nano behavior.
+Existing Chipsoft, Bluetooth, firmware-selection and saved-data behavior remain
+part of the preserved application and require their own regression evidence.
+
+## Preserved 0.2.17 Bluetooth implementation
 
 The Windows shell now offers the same EVO/vLinker selection and fresh VIN startup
 as Android and Apple. BLE uses Windows GATT service `18F0`, acknowledged TX `2AF1`
@@ -195,7 +220,7 @@ Private payload inputs:
 - `tech2-emu.exe` built with `gui,load-test` (or a headless `load-test` build supporting the same mailbox protocol).
 - `opensaab-reports.exe`, built from the same shared Rust source (`cargo build --release --bin opensaab-reports`).
 - `chipsoft-vin.exe`, built from `emulator/src/bin/chipsoft-vin.rs` (see *Building the native helper* below).
-- `vcx-native-bridge.exe` and `chipsoft-native-bridge.exe`, compiled as x86 from `emulator/scripts/windows/vcx_native_bridge.cs`; define `CHIPSOFT_PRO` only for the latter.
+- `vcx-native-bridge.exe` and `chipsoft-native-bridge.exe`, compiled as x86 from `emulator/scripts/windows/vcx_native_bridge.cs` plus `j2534_provider.cs`; define `CHIPSOFT_PRO` only for the latter.
 - `adapter-tools/invoke_vcx_t8_vin.ps1`, `adapter-tools/vcx_t8_vin.ps1`, and the Chipsoft bucket's `read_t8_identity.ps1` / `read_t8_dtc.ps1`.
 - `LICENSE`, `THIRD_PARTY_NOTICES.md`, and the existing four private firmware files under `runtime`.
 
@@ -208,7 +233,7 @@ Builder prerequisites: .NET SDK 8 for WiX, WiX CLI 5.0.2 with `WixToolset.UI.wix
   -WixExecutable C:\build\tools\wix.exe -VcRuntimeDll C:\build\redist\x64\vcruntime140.dll
 ```
 
-The builder embeds the catalog from `emulator/ui`; a standalone build staging folder may place a copy next to `Launcher.cs`. Output: `OpenSAAB-0.2.16-x64.msi` and a SHA-256 payload manifest. MSI validation remains enabled. This is an unsigned developer preview. See the qualification receipt for exact artifact checks and known limitations.
+The builder embeds the catalog from `emulator/ui`; a standalone build staging folder may place a copy next to `Launcher.cs`. Output: `OpenSAAB-0.2.18-x64.msi` and a SHA-256 payload manifest. The payload must also contain the pinned OpenVCX provider, configuration, license texts and matching source under `adapter-drivers/OpenVCX`. MSI validation remains enabled. This is an unsigned developer preview. See the qualification receipt for exact artifact checks and known limitations.
 
 ## Validation
 

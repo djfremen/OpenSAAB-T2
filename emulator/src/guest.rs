@@ -103,11 +103,20 @@ pub fn step_guest(cpu: &mut CpuCore, bus: &mut Tech2Bus, insns: u64) -> StepResu
             ),
         );
     }
+    let mut kernel=std::mem::take(&mut bus.psos);
+    kernel.before_instruction(cpu,bus);
+    bus.psos=kernel;
+    if bus.failure_reason.is_some(){return StepResult::Stopped;}
     candi::demand::guest_dependency(cpu, bus);
     if bus.failure_reason.is_some() { return StepResult::Stopped; }
     let pc = cpu.pc;
     bus.current_pc = pc;
     communication::observe(cpu, bus);
+    if let Some(mut display)=bus.firmware_display.take() {
+        display.before_instruction(cpu.pc,&mut cpu.dar,bus);
+        bus.firmware_display=Some(display);
+    }
+
     let research_harness = bus.execution_mode.is_research_harness();
 
     if *POST_TRACE && pc == 0x0000_0B5C {
@@ -200,7 +209,29 @@ stack={:#010x} {:#010x} {:#010x} {:#010x} {:#010x}",
 
     let res = match cpu.step(bus) {
         StepResult::TrapInstruction { trap_num } => {
-            cpu.take_trap_exception(bus, trap_num);
+            let mut files=std::mem::take(&mut bus.psos_files);
+            // Seed only a valid create/open, at its current FAT snapshot. An
+            // invalid filename/stack must not freeze an earlier capture view.
+            let can_seed=trap_num==11 && files.enabled && !files.initialized && matches!(cpu.dar[0],0x208|0x20d) && cpu.sp().checked_add(4).is_some_and(|args| {
+                use tech2_emu::recovered_memory::GuestMemory;
+                if bus.bytes(args,12).is_none() {return false;}
+                let name_pointer=if cpu.dar[0]==0x208 {bus.u32(args)} else {bus.u32(args+4)};
+                name_pointer.is_some_and(|p|tech2_emu::psos_files::PsosFiles::guest_filename(bus,p).is_some())
+                    && (cpu.dar[0]!=0x20d || bus.u32(args).is_some_and(|p|bus.ram_mut(p,4).is_some()))
+            });
+            let seed_failure=if trap_num==11 && files.enabled && !files.initialized && matches!(cpu.dar[0],0x208|0x20d) && can_seed {
+                match bus.capture_storage.as_ref().ok_or_else(||"Capture snapshot is unavailable".to_string()).and_then(tech2_emu::psos_files::PsosFiles::seed) {
+                    Ok(seeded)=>{let calls=files.calls;files=seeded;files.calls=calls;None},
+                    Err(error)=>{files.calls+=1;files.last_error=error;Some(if cpu.dar[0]==0x208 {0x2011}else{0x2002})},
+                }
+            } else {None};
+            let handled=seed_failure.or_else(||if trap_num==11 {files.dispatch(cpu.dar[0],cpu.sp(),bus)} else {None});
+            bus.psos_files=files;
+            let mut kernel=std::mem::take(&mut bus.psos);
+            let kernel_handled=kernel.trap(trap_num,handled,cpu,bus);
+            bus.psos=kernel;
+            if !kernel_handled {if let Some(code)=handled {cpu.set_d(0,code);} else {cpu.take_trap_exception(bus, trap_num);}}
+
             StepResult::Ok { cycles: 34 }
         }
         StepResult::Stopped if cpu.stopped == m68k::core::execute::STOP_LEVEL_STOP => {

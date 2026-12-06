@@ -12,13 +12,12 @@
 //! needs DTR, set it with `mode COMn: dtr=on` before starting the helper.
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use std::os::windows::io::AsRawHandle;
 use std::thread;
-use std::time::Duration;
+use crate::adapters::common::serial_rx::{self, ByteReceiver};
 
 /// Only `COMn` names (or `\\.\COMn`) are accepted; no scanning of other ports.
 pub fn candidates() -> io::Result<Vec<PathBuf>> {
@@ -51,24 +50,9 @@ unsafe extern "system" {
     fn SetCommTimeouts(handle: *mut std::ffi::c_void, timeouts: *const CommTimeouts) -> i32;
 }
 
-fn receive_loop(mut reader: impl Read, tx: mpsc::Sender<io::Result<Vec<u8>>>, stop: &AtomicBool) {
-    let mut buffer = [0u8; 512];
-    while !stop.load(Ordering::Acquire) {
-        let result = match reader.read(&mut buffer) {
-            // COM timeouts can successfully return zero bytes; this is not EOF.
-            Ok(0) => { thread::sleep(Duration::from_millis(1)); continue; }
-            Ok(n) => Ok(buffer[..n].to_vec()),
-            Err(e) if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock) => continue,
-            Err(e) => Err(e),
-        };
-        let failed = result.is_err();
-        if tx.send(result).is_err() || failed { break; }
-    }
-}
-
 pub struct Port {
     file: File,
-    incoming: Receiver<io::Result<Vec<u8>>>,
+    incoming: ByteReceiver,
     reader: Option<thread::JoinHandle<()>>,
     stop: Arc<AtomicBool>,
     original_timeouts: CommTimeouts,
@@ -92,10 +76,10 @@ impl Port {
         if unsafe { SetCommTimeouts(file.as_raw_handle(), &timeouts) } == 0 {
             return Err(io::Error::last_os_error());
         }
-        let (tx, incoming) = mpsc::channel();
+        let (tx, incoming) = serial_rx::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let reader_stop = stop.clone();
-        let reader = thread::spawn(move || receive_loop(reader_file, tx, &reader_stop));
+        let reader = thread::spawn(move || serial_rx::receive_loop(reader_file, tx, &reader_stop));
         Ok(Self {
             file,
             incoming,
@@ -121,51 +105,15 @@ impl crate::adapters::common::usb::UsbTransport for Port {
         self.file.flush().map_err(|e| e.to_string())
     }
     fn read(&mut self) -> Result<Vec<u8>, String> {
-        // Drain whatever the reader thread has queued; wait briefly when empty so
-        // the caller's polling loop does not spin.
-        let mut out = Vec::new();
-        loop {
-            match self.incoming.try_recv() {
-                Ok(Ok(chunk)) => out.extend_from_slice(&chunk),
-                Ok(Err(e)) => return Err(e.to_string()),
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => return Err("serial reader stopped".into()),
-            }
-        }
-        if out.is_empty() {
-            match self.incoming.recv_timeout(Duration::from_millis(5)) {
-                Ok(Ok(chunk)) => out.extend_from_slice(&chunk),
-                Ok(Err(e)) => return Err(e.to_string()),
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => return Err("serial reader stopped".into()),
-            }
-        }
-        Ok(out)
+        // A finite batch lets shared protocol deadlines and cancellation run
+        // even while the producer receives continuously. Overflow is terminal.
+        self.incoming.read().map_err(|e| e.to_string())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn idle_serial_read_preserves_following_reply_and_disconnect_error() {
-        struct Fake { call: u8 }
-        impl Read for Fake {
-            fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-                self.call += 1;
-                match self.call {
-                    1 => Ok(0),
-                    2 => { out[..3].copy_from_slice(&[1, 2, 3]); Ok(3) }
-                    _ => Err(io::Error::new(io::ErrorKind::BrokenPipe, "disconnected")),
-                }
-            }
-        }
-        let (tx, rx) = mpsc::channel();
-        receive_loop(Fake { call: 0 }, tx, &AtomicBool::new(false));
-        assert_eq!(rx.recv().unwrap().unwrap(), vec![1, 2, 3]);
-        assert_eq!(rx.recv().unwrap().unwrap_err().kind(), io::ErrorKind::BrokenPipe);
-        assert!(rx.recv().is_err());
-    }
     #[test]
     fn only_explicit_com_names_are_accepted() {
         assert_eq!(device_path("COM5").unwrap(), r"\\.\COM5");

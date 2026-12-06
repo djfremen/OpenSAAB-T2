@@ -129,6 +129,14 @@ fn complete_empty_missing_end_invalid_end_and_failure_remain_distinct() {
     let mut report = Report::default();
     assert!(report.receive(0x5e8, &[0x81, 0, 0, 0, 0]).is_err());
     assert!(report.finish().is_err());
+    let mut cim = Report::default();
+    cim.receive_for_ids(0x541, &[0x81, 0, 0, 0, 0x17, 0, 0, 0], 0x641, 0x541)
+        .unwrap();
+    assert!(cim.finish().unwrap().is_empty());
+    assert!(Report::default().receive(0x5e8, &[0x81, 0, 0, 0, 0x17, 0, 0, 0]).is_err());
+    assert!(Report::default()
+        .receive_for_ids(0x542, &[0x81, 0, 0, 0, 0x17, 0, 0, 0], 0x642, 0x542)
+        .is_err());
 }
 #[test]
 fn gm_records_do_not_enter_isotp_and_wrong_bus_id_session_are_ignored() {

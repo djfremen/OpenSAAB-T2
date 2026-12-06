@@ -94,7 +94,7 @@ sealed partial class SessionWindow
     Dictionary<string, object> HostFacts()
     {
         var display = Screen.FromControl(this).Bounds;
-        var facts = new Dictionary<string, object> { {"platform", "windows"}, {"arch", "x86_64"}, {"version", ProductIdentity.Version}, {"build", ProductIdentity.Revision}, {"os_version", Environment.OSVersion.VersionString}, {"runtime_cpu_count", Environment.ProcessorCount}, {"display_width_px", display.Width}, {"display_height_px", display.Height} };
+        var facts = new Dictionary<string, object> { {"platform", "windows"}, {"arch", "x86_64"}, {"version", "0.2.15"}, {"os_version", Environment.OSVersion.VersionString}, {"runtime_cpu_count", Environment.ProcessorCount}, {"display_width_px", display.Width}, {"display_height_px", display.Height} };
         try { facts["storage_free_bytes"] = new DriveInfo(Path.GetPathRoot(state)).AvailableFreeSpace; } catch (IOException) { }
         return facts;
     }

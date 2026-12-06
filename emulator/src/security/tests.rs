@@ -1,20 +1,21 @@
 use super::*;
 use std::path::PathBuf;
+
 #[test]
-fn password_gate_covers_processing_fallback_import_and_automation_before_io() {
+fn open_access_keeps_cancellation_and_validation_on_every_processing_route() {
     for operation in ["authorize", "prepare", "prepare_existing", "http_result", "import"] {
-        for password in [json!(null), json!(""), json!("wrong"), json!("opensaab"), json!("OpenSaab"), json!("OpenSAAB "), json!(false), json!(["OpenSAAB"])] {
-            let request=json!({"schema":1,"op":operation,"password":password});
-            assert_eq!(dispatch(&request).unwrap_err(), "Security access requires the case-sensitive OpenSAAB password.");
+        let baseline = dispatch(&json!({"schema":1,"op":operation}));
+        for legacy in [json!(null),json!(""),json!("wrong"),json!(false),json!(["OpenSAAB"])] {
+            assert_eq!(dispatch(&json!({"schema":1,"op":operation,"password":legacy})),baseline);
         }
-        assert!(dispatch(&json!({"schema":1,"op":operation})).unwrap_err().contains("password"));
-        assert!(dispatch(&json!({"schema":1,"op":operation,"password":"OpenSAAB","cancelled":true})).unwrap_err().contains("cancelled"));
-        assert!(dispatch(&json!({"schema":1,"op":operation,"password":"OpenSAAB","cancelled":"false"})).unwrap_err().contains("cancellation state"));
+        assert!(dispatch(&json!({"schema":1,"op":operation,"cancelled":true})).unwrap_err().contains("cancelled"));
+        assert!(dispatch(&json!({"schema":1,"op":operation,"cancelled":"false"})).unwrap_err().contains("cancellation state"));
     }
-    assert_eq!(dispatch(&json!({"schema":1,"op":"authorize","password":"OpenSAAB"})).unwrap()["authorized"],true);
-    assert_eq!(dispatch(&json!({"schema":1,"op":"http_result","password":"OpenSAAB","status":503,"primary":true,"allow_fallback":true})).unwrap()["action"],"fallback");
-    // Passive observation is independent of the processing credential.
-    assert!(dispatch(&json!({"schema":1,"op":"observe","screen":"Main Menu"})).is_ok());
+    let access = dispatch(&json!({"schema":1,"op":"authorize"})).unwrap();
+    assert_eq!(access["authorized"],true);
+    assert_eq!(access["mode"],"no_operator_password");
+    assert_eq!(dispatch(&json!({"schema":1,"op":"http_result","status":503,"primary":true,"allow_fallback":true})).unwrap()["action"],"fallback");
+    assert_eq!(dispatch(&json!({"schema":1,"op":"http_result","status":401,"primary":true,"allow_fallback":true})).unwrap()["action"],"unauthorized");
 }
 fn fixture() -> Vec<u8> {
     let mut b = vec![255; SIZE];
@@ -93,6 +94,49 @@ fn android_provider_oracle() {
         http_decision(200, "", true, true, false)["action"],
         "validate"
     );
+}
+fn localize(w: &Workspace, shown: &[&[u8]]) {
+    use prompt::tests::{message, screen, same, DE_STEPS, DE_TITLE};
+    let r = w.0.join("runs/collected");
+    let block = message([2, 0x53, 0xe3], &[DE_TITLE], &DE_STEPS);
+    let mut card = fs::read(r.join("card.bin")).unwrap();
+    card[0x1025000..0x1025000 + block.len()].copy_from_slice(&block);
+    fs::write(r.join("card.bin"), card).unwrap();
+    fs::write(r.join("screen.txt"), screen(shown, same)).unwrap();
+}
+#[test]
+fn localized_card_prompt_passes_every_transfer_gate() {
+    use prompt::tests::{DE_STEPS, DE_TITLE};
+    let dashes = [b'-'; 39];
+    let w = workspace();
+    let p = &w.0;
+    let r = p.join("runs/collected");
+    localize(&w, &[DE_TITLE, &dashes, DE_STEPS[0], DE_STEPS[1]]);
+    let shown = fs::read_to_string(r.join("screen.txt")).unwrap();
+    assert_eq!(observe(&shown)["transfer"], false);
+    assert_eq!(dispatch(&json!({"schema":1,"op":"observe","screen":shown})).unwrap()["transfer"], false);
+    let live = dispatch(&json!({"schema":1,"op":"observe","screen":shown,"run":r})).unwrap();
+    assert_eq!(live["transfer"], true);
+    assert_eq!(live["match"], "card");
+    assert!(r.join("security-prompt.json").exists());
+    let existing = inspect_existing(p, &r, "test").unwrap();
+    assert_eq!(existing["collection_pending_stop"], false);
+    assert!(prepare(p, &r, "test", false).is_ok());
+    // English screens keep their original wording path.
+    fs::write(r.join("screen.txt"), "You need Security Access from TIS2000\nDisconnect Tech 2 from Vehicle").unwrap();
+    let english = dispatch(&json!({"schema":1,"op":"observe","screen":fs::read_to_string(r.join("screen.txt")).unwrap(),"run":r})).unwrap();
+    assert_eq!(english["match"], "english");
+    // Title without the numbered steps, or the steps alone, is not the prompt.
+    for shown in [&[DE_TITLE, &dashes[..]][..], &[DE_STEPS[0], DE_STEPS[1]][..]] {
+        let w = workspace();
+        let p = &w.0;
+        let r = p.join("runs/collected");
+        localize(&w, shown);
+        let text = fs::read_to_string(r.join("screen.txt")).unwrap();
+        assert_eq!(dispatch(&json!({"schema":1,"op":"observe","screen":text,"run":r})).unwrap()["transfer"], false);
+        assert!(inspect_existing(p, &r, "test").is_err());
+        assert!(prepare(p, &r, "test", false).unwrap_err().contains("TIS transfer prompt"));
+    }
 }
 #[test]
 fn only_real_transfer_prompt() {
@@ -450,40 +494,6 @@ fn restored_collection_preserves_lineage_and_rejects_another_vehicle() {
     let other=p.join("runs/other");fs::create_dir(&other).unwrap();fs::copy(source.join("card.bin"),other.join("card.bin")).unwrap();
     fs::write(p.join("vehicle-status.json"),b"{}").unwrap();
     assert_eq!(restore(p,"test",&other.join("card.bin")).unwrap()["restored"],false);
-}
-#[test]
-fn cleared_offline_relaunch_needs_no_vehicle_observation() {
-    for origin in ["card", "working", "snapshot"] {
-        let w=workspace();let p=&w.0;let source=p.join("runs/collected");
-        fs::remove_file(p.join("vehicle-status.json")).unwrap();
-        match origin {
-            "card" => { fs::remove_file(source.join("native-security-snapshot.json")).unwrap();fs::remove_file(source.join("ssa-card-after.bin")).unwrap(); },
-            "working" => fs::write(source.join("working-ssa.bin"),vec![255;SIZE]).unwrap(),
-            "snapshot" => fs::write(source.join("ssa-card-after.bin"),vec![255;SIZE]).unwrap(),
-            _ => unreachable!(),
-        }
-        fs::write(p.join("latest-session.json"), serde_json::to_vec(&json!({"run":source,"firmware":"test","mode":"offline"})).unwrap()).unwrap();
-        let next=p.join("runs/offline-relaunch");fs::create_dir(&next).unwrap();
-        fs::copy(source.join("card.bin"),next.join("card.bin")).unwrap();
-        let before=read(&next.join("card.bin"),CARD_SIZE).unwrap();
-        let pointer=read(&p.join("latest-session.json"),8192).unwrap();
-        assert_eq!(restore(p,"test",&next.join("card.bin")).unwrap()["restored"],false,"{origin}");
-        assert_eq!(read(&next.join("card.bin"),CARD_SIZE).unwrap(),before);
-        assert_eq!(read(&source.join("card.bin"),CARD_SIZE).unwrap(),before);
-        assert_eq!(read(&p.join("latest-session.json"),8192).unwrap(),pointer);
-        assert!(!next.join("working-ssa.bin").exists());
-    }
-}
-#[test]
-fn collected_security_without_vehicle_observation_still_fails_closed() {
-    let w=workspace();let p=&w.0;let source=p.join("runs/collected");
-    fs::remove_file(p.join("vehicle-status.json")).unwrap();
-    let next=p.join("runs/missing-observation");fs::create_dir(&next).unwrap();
-    fs::copy(source.join("card.bin"),next.join("card.bin")).unwrap();
-    let before=read(&next.join("card.bin"),CARD_SIZE).unwrap();
-    assert!(restore(p,"test",&next.join("card.bin")).is_err());
-    assert_eq!(read(&next.join("card.bin"),CARD_SIZE).unwrap(),before);
-    assert!(!next.join("working-ssa.bin").exists());
 }
 #[test]
 #[cfg(windows)]

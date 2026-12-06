@@ -15,6 +15,7 @@ static class TransportTests
     }
     public static void Run()
     {
+        NanoProviderTests.Run();
         Need(AdapterProfile.NanoCandidate("USB-Enhanced-SERIAL CH343 (COM10)", @"USB\VID_1A86&PID_55D3\SYNTHETIC", true), "CH343 candidate with installed vendor driver");
         Need(AdapterProfile.NanoCandidate(null, @"usb\vid_1a86&pid_55d3&mi_00\SYNTHETIC", true), "case-insensitive composite candidate");
         Need(AdapterProfile.NanoCandidate("VCX Nano", null, true), "legacy vendor name retained");
@@ -23,6 +24,12 @@ static class TransportTests
             Need(!AdapterProfile.NanoCandidate("CH343", id, true), "unrelated hardware is not a Nano candidate");
         var identity = new ProbeResult { Code = 0, Text = "ADAPTER_IDENTITY=VCX-NANO\nPassThruClose rc=0x00000000\n" };
         Need(identity.NanoIdentityConfirmed, "identity requires successful close");
+        identity.Text += "PROVIDER_BINDING provider=openvcx\n";
+        Need(!identity.NanoIdentityConfirmed, "selected provider requires own DLL reference release");
+        identity.Text += "PROVIDER_RELEASE owned_reference=1 ok=1\n";
+        Need(identity.NanoIdentityConfirmed, "identity after provider release");
+        identity.Text += "PROVIDER_RELEASE owned_reference=1 ok=0\n";
+        Need(!identity.NanoIdentityConfirmed, "failed provider release rejects identity");
         identity.Code = 124;
         Need(!identity.NanoIdentityConfirmed, "timed-out identity cannot authorize a VIN query");
         identity.Code = 0;

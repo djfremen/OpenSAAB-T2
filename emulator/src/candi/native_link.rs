@@ -286,7 +286,8 @@ impl NativeLink {
         }
         if let Err(error) = self.poll_bridge() {
             self.events.push(format!("Native adapter stopped: {error}"));
-            let failure = tech2_emu::adapter_failure::classify(&error, self.last_tx.as_ref());
+            let active = self.bridge.as_ref().and_then(|b| b.failure_context());
+            let failure = tech2_emu::adapter_failure::classify_with_backend(&error, self.last_tx.as_ref(), active.as_ref());
             // One stable, machine-readable line for consoles; report.json carries the same object.
             self.events.push(format!("ADAPTER_FAILURE {failure}"));
             self.failure = Some(failure);
@@ -348,6 +349,9 @@ impl NativeLink {
             if self.uart.rx.is_empty() {
                 self.uart.line_ack = false;
             }
+            if output.iter().any(Option::is_some) {
+                self.uart.activity = false;
+            }
             self.uart.rx.extend(output);
         }
     }
@@ -365,7 +369,10 @@ impl NativeLink {
         !self.stopped
     }
     pub fn uart_receive_idle(&self) -> bool {
-        self.uart.rx.is_empty()
+        self.uart.receive_idle()
+    }
+    pub fn is_thr_write(&self, address: u32) -> bool {
+        self.uart.is_thr_write(address)
     }
     pub fn irq(&self) -> bool { self.uart.irq() }
     pub fn read(&mut self, address: u32) -> u8 { self.uart.read(address, &mut self.events) }

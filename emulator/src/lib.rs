@@ -23,6 +23,7 @@ pub mod vin_probe;
 pub mod connection_startup;
 
 pub mod can_adapter;
+pub mod candi_wake_ordering;
 pub use opensaab_vlinker_workflow::translation as adapter_translation;
 pub use adapters::j2534::bridge as candi_nano;
 pub use adapters::vcx_nano::channel as nano_channel;
@@ -75,3 +76,25 @@ pub mod embedded;
 mod load_test;
 #[cfg(feature = "embedded")]
 pub use guest::{service_interrupt, step_guest};
+
+// Recovered OEM contracts are shared by the CLI and embedded hosts.
+pub mod config;
+pub mod recovered_memory;
+pub mod capture;
+pub mod psos_files;
+pub mod firmware_display;
+pub mod connection_status;
+pub mod product_identity;
+
+// The embedded+GUI build shares the same console/control types as CLI artifacts.
+#[cfg(all(feature = "embedded", feature = "gui"))]
+pub mod controls;
+#[cfg(all(feature = "embedded", feature = "gui"))]
+mod gui_console;
+#[cfg(all(feature = "embedded", feature = "gui"))]
+mod recovery;
+
+#[cfg(feature = "embedded")]
+pub mod psos;
+
+pub mod adapter_diagnostics;

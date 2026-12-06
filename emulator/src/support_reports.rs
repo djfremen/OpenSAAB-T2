@@ -197,24 +197,95 @@ pub fn performance(dir: &Path) -> Value {
                 .collect()
         })
         .unwrap_or_default();
+    safe.insert("retained_sample_count".into(), json!(samples.len()));
+    safe.insert("samples_truncated".into(), json!(raw["sample_count"].as_u64().unwrap_or(0) > samples.len() as u64));
+    for key in ["max_frame_age_ms","min_ram_available_kib"] { if let Some(n)=raw[key].as_u64() {safe.insert(key.into(),json!(n));} }
     safe.insert("samples".into(), json!(samples));
     Value::Object(safe)
 }
 
+fn adapter_label(value: &str) -> &'static str {
+    match value {
+        "Chipsoft Pro" | "CHIPSOFT" | "chipsoft" => "chipsoft",
+        "VCX Nano" | "NANO" | "nano" => "nano",
+        "MDI" | "Classic MDI" | "mdi" => "mdi",
+        "Mongoose" | "MONGOOSE" | "mongoose" => "mongoose",
+        "OBDLink MX+" | "OBDLink MX+ · original-firmware read preview" => "obdlink",
+        "VLINKER" | "vlinker" => "vlinker",
+        "offline" | "offline (no vehicle connected)" => "offline",
+        _ => "unknown",
+    }
+}
+fn artifact_state(dir: &Path, name: &str, limit: u64) -> &'static str {
+    let p = dir.join(name);
+    match fs::symlink_metadata(&p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "missing",
+        Err(_) => "unreadable",
+        Ok(m) if !m.is_file() => "unreadable",
+        Ok(m) if m.len() > limit => "oversize",
+        Ok(_) => if small_json(&p, limit).is_some() { "available" } else { "invalid" },
+    }
+}
 fn session(dir: &Path) -> Value {
-    let adapter = small_json(&dir.join("dtc-context.json"), 8192)
-        .and_then(|c| {
-            c["adapter"].as_str().map(|a| {
-                if a.starts_with("Chipsoft") {
-                    "chipsoft"
-                } else {
-                    "offline"
-                }
-            })
-        })
-        .unwrap_or("unknown");
+    let context = small_json(&dir.join("dtc-context.json"), 8192);
+    let adapter = adapter_label(context.as_ref().and_then(|c| c["adapter"].as_str()).unwrap_or("unknown"));
     let mut s = Map::new();
     s.insert("adapter".into(), json!(adapter));
+    let snapshot=crate::adapter_diagnostics::snapshot(dir);
+    if let Some(v)=snapshot["firmware_version"].as_str().filter(|v|crate::adapter_diagnostics::version(v)) {s.insert("firmware_version".into(),json!(v));}
+    // Hash only the generated run name, never a port, VIN or user path.
+    use sha2::{Digest, Sha256};
+    let id = format!("{:x}", Sha256::digest(dir.file_name().unwrap_or_default().to_string_lossy().as_bytes()));
+    s.insert("session_id".into(), json!(id));
+    if let Some(meta)=small_json(&dir.join("connection-evidence.json"),16384) {
+        if let Some(version)=meta["app_version"].as_str().filter(|v|v.len()<=120&&v.chars().all(|c|c.is_ascii_alphanumeric()||".-+".contains(c))) {s.insert("version".into(),json!(version));}
+    }
+
+    let mut evidence = json!({"schema":2,"adapter":adapter,"session_mode":if adapter=="offline" {"offline"} else {"unknown"},"last_operation":"unknown","artifacts":{}});
+    for name in ["report.json", "crash.json", "session-end.json", "host-performance.json", "connection-evidence.json", "cleanup-evidence.json", "result.json"] {
+        evidence["artifacts"][name] = json!(artifact_state(dir,name,1_048_576));
+    }
+    if let Some(binding) = small_json(&dir.join("connection-evidence.json"),16384) {
+        for key in ["attempt_id","session_mode","last_operation","primary_reason"] {
+            if let Some(v) = binding[key].as_str() {
+                let valid = match key {
+                    "attempt_id" => v.len()==36 && v.bytes().enumerate().all(|(i,b)| if [8,13,18,23].contains(&i) {b==b'-'} else {b.is_ascii_digit() || (b'a'..=b'f').contains(&b)}),
+                    "session_mode" => ["offline","read_only","full_native","security_seeds","unknown"].contains(&v),
+                    "primary_reason" => ["NONE","NO_ADAPTER","MULTIPLE_ADAPTERS","PERMISSION_DENIED","DISCONNECTED","TIMEOUT","IO_ERROR","PROTOCOL_OR_PROCESS_ERROR","VIN_UNAVAILABLE","CLEANUP_FAILED","USER_STOP","SETUP_REQUIRED"].contains(&v),
+                    _ => ["connection","vin","dtc_read","dtc_clear","ecu_info","engine_data","security","original_menus","manual_input","unknown"].contains(&v),
+                };
+                if valid { evidence[key]=json!(v); }
+            }
+        }
+    }
+    if let Some(crash) = small_json(&dir.join("crash.json"),1_048_576) {
+        evidence["terminal_fault"] = json!({"pc":crash["pc"].as_u64().filter(|n| *n <= u32::MAX as u64),
+            "recent_pcs":crash["recent_pcs"].as_array().map(|a|a.iter().rev().take(32).rev().filter_map(|v|v.as_u64().filter(|n|*n<=u32::MAX as u64)).collect::<Vec<_>>()).unwrap_or_default()});
+    }
+    if let Some(cleanup)=small_json(&dir.join("cleanup-evidence.json"),4096) {
+        let mut c=Map::new();
+        if let Some(code)=cleanup["child_exit_code"].as_i64().filter(|n| i32::try_from(*n).is_ok()){c.insert("child_exit_code".into(),json!(code));}
+        if let Some(forced)=cleanup["forced_termination"].as_bool(){c.insert("forced_termination".into(),json!(forced));}
+        for key in ["usb_release","protocol_cleanup"] {if let Some(v)=cleanup[key].as_str().filter(|v|["succeeded","failed","unknown","not_attempted"].contains(v)){c.insert(key.into(),json!(v));}}
+        evidence["cleanup"]=Value::Object(c);
+    }
+    if let Some(native)=small_json(&dir.join("native-nano-cleanup.json"),65536) {
+        let mut safe=Map::new();safe.insert("schema".into(),json!(1));safe.insert("source".into(),json!("native"));
+        for (raw,key) in [("cleanup_zero_status_reply_count","cleanup_replies_ok"),("cleanup_request_count","cleanup_replies_total")] {
+            if let Some(n)=native[raw].as_u64().filter(|n|*n<=6) {safe.insert(key.into(),json!(n));}
+        }
+        for key in ["serial_closed","cleanup_confirmed"] {if let Some(v)=native[key].as_bool(){safe.insert(key.into(),json!(v));}}
+        if let Some(reason)=native["cleanup_skipped_reason"].as_str().filter(|r|*r=="serial_disconnected") {safe.insert("cleanup_skipped_reason".into(),json!(reason));}
+        // Native closure does not prove host-shell transport ownership released.
+        s.insert("native_cleanup".into(),Value::Object(safe));
+    }
+    if let Some(startup)=small_json(&dir.join("result.json"),65536) {
+        let mut safe=Map::new();
+        for key in ["startup_complete","query_record_verified","installed_record_verified","channel_cleanup","usb_closed"] {if let Some(v)=startup[key].as_bool(){safe.insert(key.into(),json!(v));}}
+        for key in ["fresh_dh_exchanges","vehicle_tx"] {if let Some(v)=startup[key].as_u64(){safe.insert(key.into(),json!(v));}}
+        if !safe.is_empty(){evidence["startup_result"]=Value::Object(safe);}
+    }
+    s.insert("diagnostic_evidence".into(), evidence);
     if let Some(t) = modified(dir).and_then(utc) {
         s.insert("modified_utc".into(), json!(t));
     }
@@ -246,7 +317,22 @@ fn session(dir: &Path) -> Value {
         if let Some(kind) = raw["adapter_failure"]["kind"].as_str().filter(|k| FAILURE_KINDS.contains(k)) {
             o.insert("reason".into(), json!(kind));
         }
+        if let Some(summary)=crate::adapter_failure::support_summary(&raw["adapter_failure"]) {
+            o.insert("message".into(),json!(summary));
+        }
         s.insert("emulator_outcome".into(), Value::Object(o));
+        let crash = small_json(&dir.join("crash.json"),1_048_576);
+        let screen = crash.as_ref().and_then(|c|c["screen"].as_str()).unwrap_or("");
+        s.insert("emulation_evidence".into(), opensaab_session_evidence::snapshot(
+            raw["status"].as_str().unwrap_or("unknown"), raw["reason"].as_str().unwrap_or(""), screen, raw.get("candi")));
+
+    }
+    // Preserve only the published engine's fixed stage label when no crash screen exists.
+    if let Some(raw) = small_json(&dir.join("report.json"), 1_048_576) {
+        if let Some(stage) = raw["emulation_evidence"]["stage"].as_str().filter(|stage|
+            ["link_unavailable","firmware_missing","vehicle_link_wait","main_menu","model_year","dtc_menu","diagnostics_menu","other_unknown"].contains(stage)) {
+            if let Some(evidence) = s.get_mut("emulation_evidence") { evidence["stage"] = json!(stage); }
+        }
     }
     if let Some(raw) = small_json(&dir.join("startup.json"), 4096) {
         s.insert(
@@ -284,8 +370,14 @@ pub fn sessions(root: &Path) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = fs::read_dir(root.join("runs"))
         .map(|r| r.filter_map(Result::ok).map(|e| e.path()).collect())
         .unwrap_or_default();
+    if let Ok(entries)=fs::read_dir(root.join("startup-runs")) {dirs.extend(entries.filter_map(Result::ok).map(|e|e.path()));}
     dirs.retain(|p| fs::symlink_metadata(p).map(|m| m.is_dir()).unwrap_or(false));
     dirs.sort_by_key(|p| std::cmp::Reverse(modified(p)));
+    if let Some(error)=small_json(&root.join("last-app-error.json"),8192) {
+        if let Some(name)=error["run_name"].as_str() {
+            if let Some(i)=dirs.iter().position(|p|p.file_name().and_then(|s|s.to_str())==Some(name)) {let incident=dirs.remove(i);dirs.insert(0,incident);}
+        }
+    }
     dirs.truncate(5);
     dirs
 }
@@ -325,12 +417,15 @@ fn attempt(raw: &Value) -> Option<Value> {
     };
     let mut o = Map::new();
     o.insert("attempt_id".into(), json!(id.to_ascii_lowercase()));
+    if let Some(version)=raw["app_version"].as_str().filter(|v|v.len()<=120&&v.chars().all(|c|c.is_ascii_alphanumeric()||".-+".contains(c))){o.insert("version".into(),json!(version));}
+    if let Some(name)=raw["run_name"].as_str() {use sha2::{Digest,Sha256};o.insert("session_id".into(),json!(format!("{:x}",Sha256::digest(name.as_bytes()))));}
+
     if let Some(t) = raw["created_utc"].as_str().filter(|t| utc_shape(t)) {
         o.insert("created_utc".into(), json!(t));
     }
     o.insert(
         "adapter".into(),
-        json!(pick("adapter", &["CHIPSOFT", "SELECTION", "VLINKER"]).unwrap_or("CHIPSOFT".into())),
+        json!(pick("adapter", &["CHIPSOFT", "NANO", "MDI", "MONGOOSE", "OBDLINK", "SELECTION", "VLINKER", "UNKNOWN"]).unwrap_or("UNKNOWN".into())),
     );
     o.insert("stage".into(), json!(pick("stage", &STAGES)?));
     o.insert("outcome".into(), json!(pick("outcome", &OUTCOMES)?));
@@ -425,7 +520,21 @@ fn last_error(root: &Path) -> Option<Value> {
     if let Some(m) = raw["message"].as_str() {
         o.insert("message".into(), json!(redact_vins(&truncate(m, 600))));
     }
+    use sha2::{Digest,Sha256};
+    if let Some(name)=raw["run_name"].as_str() {
+        o.insert("session_id".into(),json!(format!("{:x}",Sha256::digest(name.as_bytes()))));
+        o.insert("incident_relation".into(),json!("unknown"));
+    } else {o.insert("incident_relation".into(),json!("unknown"));}
     Some(Value::Object(o))
+}
+
+fn notes_provided(description: &str) -> bool {
+    let text=description.trim();
+    if let Some(notes)=text.strip_prefix("Emulation stopped or appeared unresponsive. What I was doing:") {return !notes.trim().is_empty()}
+    if text.starts_with("The session stopped:") {
+        if let Some((_,notes))=text.split_once("\nWhat I was doing:") {return !notes.trim().is_empty()}
+    }
+    !text.is_empty()
 }
 
 pub fn collect(root: &Path, description: &str, host_facts: &Value) -> Result<Value, String> {
@@ -436,15 +545,22 @@ pub fn collect(root: &Path, description: &str, host_facts: &Value) -> Result<Val
         "description".into(),
         json!(redact_vins(&truncate(description, 2000))),
     );
+    r.insert("submitter_notes_provided".into(), json!(notes_provided(description)));
     r.insert("app".into(), json!(APP));
     r.extend(host(host_facts)?);
     r.insert("privacy".into(), json!(PRIVACY));
     let mut runs: Vec<Value> = sessions(root).iter().map(|d| session(d)).collect();
-    r.insert("recent_sessions".into(), json!(runs));
-    r.insert("connection_attempts".into(), json!(attempts(root)));
-    if let Some(e) = last_error(root) {
-        r.insert("last-app-error.json".into(), e);
+    let mut prior_attempts=attempts(root);
+    let mut error=last_error(root);
+    let incident=error.as_ref().and_then(|e|e["session_id"].as_str());
+    for record in runs.iter_mut().chain(prior_attempts.iter_mut()) {
+        let relation=match (incident,record["session_id"].as_str()) {(Some(a),Some(b))=>if a==b {"same_session"} else {"different_session"},_=>"unknown"};
+        record["incident_relation"]=json!(relation);
     }
+    if let Some(e)=error.as_mut(){e["incident_relation"]=json!(runs.first().map(|r|r["incident_relation"].as_str().unwrap_or("unknown")).unwrap_or("unknown"));}
+    r.insert("recent_sessions".into(), json!(runs));
+    r.insert("connection_attempts".into(), json!(prior_attempts));
+    if let Some(e)=error {r.insert("last-app-error.json".into(),e);}
     // Stay under the server limit: drop oldest sessions rather than truncating fields.
     let mut report = Value::Object(r);
     while serde_json::to_vec_pretty(&report)

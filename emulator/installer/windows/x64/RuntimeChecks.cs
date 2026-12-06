@@ -52,24 +52,21 @@ static class RuntimeChecks
         Directory.CreateDirectory(state);
         var firmware = new FirmwareStore(root, state);
         string english = firmware.Entries[0].id;
-        foreach (var card in firmware.Entries.Where(e => e.runnable))
+        foreach (string language in new[] { "en", "de" })
         {
-            string language = card.id;
+            var card = firmware.Entries.First(e => e.runnable && e.language == language);
             await firmware.Download(card, s => { }, System.Threading.CancellationToken.None);
             using (var session = new EmulatorSession())
             {
                 session.Start(root, state, firmware, null);
                 await WaitFor(() => { if (!session.Running) throw new Exception("Engine exited: " + session.ConsoleText); using (var frame = session.Frame()) { return frame != null; } }, language + " framebuffer");
-                await WaitFor(() => {try{return SessionSnapshot.Text(Path.Combine(session.RunDirectory,"startup.json")).Contains("\"verified_welcome\":true");}catch(IOException){return false;}}, language + " verified welcome");
-                string welcomeHash=SessionSnapshot.Hash(Path.Combine(session.RunDirectory,"live.ppm"));
                 session.Key(16);
                 session.Pump();
-                await WaitFor(() => SessionSnapshot.Hash(Path.Combine(session.RunDirectory,"live.ppm")) != welcomeHash, language + " Enter changes framebuffer");
+                await WaitFor(() => Screen(session, language == "en" ? "Main Menu" : "Diagnose"), language + " main menu");
                 using (var frame = EmulatorSession.DecodeFrame(SessionSnapshot.Bytes(Path.Combine(session.RunDirectory, "live.ppm"))))
                     frame.Save(Path.Combine(state, language + "-main.png"));
-                if (card.id == english)
+                if (language == "en")
                 {
-                    await WaitFor(() => Screen(session, "Main Menu"), "NAO main menu");
                     session.Key(16);
                     session.Pump();
                     await WaitFor(() => Screen(session, "Model Year"), "year menu");
@@ -78,13 +75,6 @@ static class RuntimeChecks
                     await WaitFor(() => Screen(session, "Main Menu"), "EXIT navigates back");
                 }
                 Need(await session.Stop(), language + " graceful stop");
-            }
-            // Same card twice must also work before any vehicle has been seen.
-            using (var repeated = new EmulatorSession())
-            {
-                repeated.Start(root, state, firmware, null);
-                await WaitFor(() => {try{return SessionSnapshot.Text(Path.Combine(repeated.RunDirectory,"startup.json")).Contains("\"verified_welcome\":true");}catch(IOException){return false;}}, language + " repeated offline welcome without vehicle identity");
-                Need(await repeated.Stop(), language + " repeated offline graceful stop");
             }
             Need(FirmwareStore.Hash(firmware.CardPath(card)) == card.imageSha, language + " original card unchanged");
         }

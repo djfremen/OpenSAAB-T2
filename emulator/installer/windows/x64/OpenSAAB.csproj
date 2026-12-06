@@ -3,7 +3,7 @@
     <TargetFramework>net48</TargetFramework>
     <OutputType>WinExe</OutputType>
     <PlatformTarget>x64</PlatformTarget>
-    <AssemblyName>OpenSAAB-0.2.18-preview.5-windows-x86_64</AssemblyName>
+    <AssemblyName>OpenSAAB-0.2.30-preview.1-windows-x86_64</AssemblyName>
     <StartupObject>Launcher</StartupObject>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <LangVersion>5</LangVersion>
@@ -11,12 +11,13 @@
     <LogoPath Condition="'$(LogoPath)' == ''">../../../assets/branding/opensaab-t2-logo-official.png</LogoPath>
     <CatalogPath Condition="'$(CatalogPath)' == ''">../../../ui/firmware-catalog.json</CatalogPath>
     <InterfacePath Condition="'$(InterfacePath)' == ''">../../../ui/interface-contract.json</InterfacePath>
+    <J2534ProviderPath Condition="'$(J2534ProviderPath)' == ''">../../../scripts/windows/j2534_provider.cs</J2534ProviderPath>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="*.cs" Exclude="RuntimeChecks.cs" />
-    <Compile Include="RuntimeChecks.cs" Condition="'$(IncludeRuntimeChecks)' == 'true'" />
+    <Compile Include="$(J2534ProviderPath)" Link="J2534Provider.cs" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
     <Reference Include="System.Management" />
@@ -25,7 +26,6 @@
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="System.Net.Http" />
-    <EmbeddedResource Include="$(BuildMetadataPath)" LogicalName="opensaab-build.json" />
     <EmbeddedResource Include="$(LogoPath)" LogicalName="opensaab.png" />
     <EmbeddedResource Include="$(CatalogPath)" LogicalName="firmware-catalog.json" />
     <EmbeddedResource Include="$(InterfacePath)" LogicalName="interface-contract.json" />

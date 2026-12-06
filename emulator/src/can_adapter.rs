@@ -104,12 +104,18 @@ mod receive_staging_tests {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CompletionSource {
     J2534SoftwareLoopback,
+    StnRfcommWriteCompatibility,
+    MicByteTransportWriteCompatibility,
+    MicTranslatedWakeWriteCompatibility,
     VcxUsbWriteCompatibility,
     ChipsoftDeviceReplyCompatibility,
 }
 impl CompletionSource {
     pub fn label(self) -> &'static str {
         match self {
+            Self::StnRfcommWriteCompatibility => "stn-rfcomm-write-compatibility",
+            Self::MicByteTransportWriteCompatibility => "mic-byte-transport-write-compatibility",
+            Self::MicTranslatedWakeWriteCompatibility => "mic-translated-wake-write-compatibility",
             Self::J2534SoftwareLoopback => "j2534-software-loopback",
             Self::VcxUsbWriteCompatibility => "vcx-usb-write-compatibility",
             Self::ChipsoftDeviceReplyCompatibility => "chipsoft-device-reply-compatibility",
@@ -144,10 +150,19 @@ pub fn realtime_delay(cycles: u64, elapsed: Duration) -> Duration {
 /// Implementations own bounded I/O, deadlines and cleanup. `poll` must not wait
 /// for USB or ECU responses on the emulation thread. RX remains real raw CAN;
 /// segmentation and diagnostic requests belong to the original guest firmware.
+/// A worker's actual operation, distinct from a newer queued guest intent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FailureContext {
+    pub tx: crate::adapter_failure::TxContext,
+    pub ticket: u64,
+    pub phase: &'static str,
+}
+
 pub trait Backend {
     fn poll(&mut self) -> Result<Vec<Event>, String>;
     fn transmit(&mut self, controller: usize, tx: CanTransmission) -> Result<(), String>;
     fn confirmations(&self) -> u64;
+    fn failure_context(&self) -> Option<FailureContext> { None }
     fn close(&mut self);
 }
 
@@ -211,6 +226,9 @@ impl Backend for TranslationBackend {
     fn confirmations(&self) -> u64 {
         self.inner.confirmations()
     }
+    fn failure_context(&self) -> Option<FailureContext> {
+        self.inner.failure_context()
+    }
     fn close(&mut self) {
         if !self.closed {
             self.closed = true;
@@ -224,13 +242,17 @@ impl Drop for TranslationBackend {
     }
 }
 
-/// Capture-backed electrical route shared by Chipsoft, VCX Nano and Windows J2534.
-/// Flags are deliberately named by layer; J2534 and VCX wire values differ.
+/// Capture-backed guest electrical intent. Drivers compile their own wire flags.
+/// This boundary never constructs an adapter command or initializes hardware.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ElectricalMode {
+    Data,
+    SingleWireWake,
+}
 #[derive(Debug, PartialEq, Eq)]
 pub struct ElectricalRoute {
     pub channel: u8,
-    pub j2534_flags: u32,
-    pub wire_flags: u32,
+    pub mode: ElectricalMode,
 }
 pub fn electrical_route(
     controller: usize,
@@ -243,8 +265,7 @@ pub fn electrical_route(
     match (controller, tx.btr0, tx.btr1, tx.electrical) {
         (0, 0xc1, 0x36, CanElectricalState::StandardCan) => Ok(ElectricalRoute {
             channel: 0,
-            j2534_flags: 0,
-            wire_flags: 0,
+            mode: ElectricalMode::Data,
         }),
         (
             2,
@@ -258,13 +279,11 @@ pub fn electrical_route(
         ) if direction & 3 == 3 => match latch & 3 {
             2 if tx.frame.id == 0x100 && tx.frame.dlc == 0 => Ok(ElectricalRoute {
                 channel: 1,
-                j2534_flags: 0x400,
-                wire_flags: 0x1000,
+                mode: ElectricalMode::SingleWireWake,
             }),
             3 => Ok(ElectricalRoute {
                 channel: 1,
-                j2534_flags: 0,
-                wire_flags: 0,
+                mode: ElectricalMode::Data,
             }),
             _ => Err("Unverified SWCAN electrical state/frame combination".into()),
         },

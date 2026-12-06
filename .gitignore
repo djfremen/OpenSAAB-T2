@@ -2,3 +2,5 @@
 **/obj/
 **/__pycache__/
 emulator/installer/**/bin/
+
+emulator/src/capture-template.bin

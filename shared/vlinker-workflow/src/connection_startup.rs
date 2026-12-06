@@ -84,6 +84,15 @@ fn valid_vin(vin: &str) -> bool {
 }
 pub fn from_probe(adapter: &str, report: &Value) -> Result<Value, String> {
     let (closed, origin, vin) = match adapter {
+        "vcx_nano_bridge" => {
+            if report["channel_cleanup"] != true || report["hardware"] != "VCX-NANO"
+                || report["origin"] != "macos-native-cdc-serial"
+                || report["vehicle_tx"] != 2 || report["host_vehicle_requests_written"] != 1
+                || report["host_vehicle_request_attempts"] != 1 || report["automatic_replay"] != false {
+                return Err("Nano discovery or channel cleanup was not verified".into());
+            }
+            (report["usb_closed"] == true, &report["request_origin"], &report["vin"])
+        }
         "chipsoft" => (
             report["usb_closed"] == true,
             &report["request_origin"],
@@ -112,7 +121,7 @@ pub fn from_probe(adapter: &str, report: &Value) -> Result<Value, String> {
         .filter(|v| valid_vin(v))
         .ok_or("Expected a complete Saab VIN from the vehicle")?;
     Ok(
-        json!({"schema":1,"vin":vin,"observed_utc":f::utc(),"source":if adapter=="chipsoft" {"Chipsoft P-bus ECU VIN reply"}else{"Bluetooth P-bus ECU VIN reply"},
+        json!({"schema":1,"vin":vin,"observed_utc":f::utc(),"source":if adapter=="chipsoft" {"Chipsoft P-bus ECU VIN reply"}else if adapter=="vcx_nano_bridge" {"Nano USB bridge P-bus ECU VIN reply"}else{"Bluetooth P-bus ECU VIN reply"},
         "adapter_model":report["result"]["adapter_model"],"adapter_label":report["result"]["adapter_label"],"adapter_profile":report["result"]["profile_id"],"adapter_product":report["result"]["product"],"adapter_firmware":report["result"]["chip_firmware"],"adapter_voltage":report["result"]["voltage"],"model_year":crate::vin_probe::saab_tech2_year(vin).unwrap_or(0),"lookup_status":"pending","platform":"","engine":"","color":"","gearbox":"","body":""}),
     )
 }
@@ -218,7 +227,7 @@ impl Session {
                 .root
                 .join("connection-attempts")
                 .join(format!("{}.json", self.id)),
-            &json!({"format":1,"attempt_id":self.id,"created_utc":self.created_utc,"adapter":if self.adapter=="chipsoft"{"CHIPSOFT"}else{"VLINKER"},"stage":stage,"outcome":outcome,"reason":reason,"elapsed_ms":self.born.elapsed().as_millis(),"stages":self.steps}),
+            &json!({"format":1,"attempt_id":self.id,"created_utc":self.created_utc,"adapter":if self.adapter=="chipsoft"{"CHIPSOFT"}else if self.adapter=="vcx_nano_bridge"{"NANO_BRIDGE"}else{"VLINKER"},"stage":stage,"outcome":outcome,"reason":reason,"elapsed_ms":self.born.elapsed().as_millis(),"stages":self.steps}),
         );
         if let Ok(entries) = std::fs::read_dir(self.root.join("connection-attempts")) {
             let mut files: Vec<_> = entries
@@ -248,9 +257,9 @@ impl Session {
         let op = event["op"].as_str().unwrap_or("");
         if self.phase == "stopping" {
             if op == "transport_closed" {
-                if event["bluetooth_closed"] != true {
+                if (self.adapter == "vcx_nano_bridge" && event["usb_closed"] != true) || (self.adapter != "vcx_nano_bridge" && event["bluetooth_closed"] != true) {
                     return self.fail(
-                        "Connection stopped · Bluetooth release was not confirmed",
+                        "Connection stopped · Adapter release was not confirmed",
                         "CLEANUP_FAILED",
                     );
                 }
@@ -266,10 +275,10 @@ impl Session {
                 self.release();
             } else if self
                 .stopping_since
-                .is_some_and(|t| t.elapsed() > Duration::from_secs(6))
+                .is_some_and(|t| t.elapsed() > Duration::from_secs(if self.adapter == "vcx_nano_bridge" {10} else {6}))
             {
                 return self.fail(
-                    "Connection stopped · Bluetooth release was not confirmed",
+                    "Connection stopped · Adapter release was not confirmed",
                     "CLEANUP_FAILED",
                 );
             }
@@ -313,7 +322,7 @@ impl Session {
             }
             ("selecting", "select_adapter") => {
                 let adapter = event["adapter"].as_str().unwrap_or("");
-                if !["vlinker_mc_plus", "bluetooth_mic"].contains(&adapter) || event["transport_available"] != true {
+                if !["vlinker_mc_plus", "bluetooth_mic", "vcx_nano_bridge"].contains(&adapter) || event["transport_available"] != true {
                     return self.fail(
                         "No supported adapter connection is available in this build",
                         "NO_ADAPTER",
@@ -326,7 +335,11 @@ impl Session {
                 self.snapshot("discover_vin")
             }
             ("discovering", "probe_result") => {
-                match from_probe(&self.adapter, &event["report"]) {
+                let report = &event["report"];
+                if self.adapter == "vcx_nano_bridge" && report["attempt_id"] != self.id {
+                    return self.fail("Bridge reply belongs to another connection attempt", "VIN_UNAVAILABLE");
+                }
+                match from_probe(&self.adapter, report) {
                     Ok(vehicle) => {
                         self.vehicle = vehicle;
                         self.phase = "lookup";
@@ -372,7 +385,7 @@ impl Session {
                     );
                 }
                 self.phase = "identified";
-                self.message="Vehicle identified · Bluetooth firmware transport is not implemented in this build".into();
+                self.message=if self.adapter == "vcx_nano_bridge" {"Vehicle identified · USB bridge firmware transport is not implemented in this build"}else{"Vehicle identified · Bluetooth firmware transport is not implemented in this build"}.into();
                 self.record("FIRMWARE_START", "FAILED", "PROTOCOL_OR_PROCESS_ERROR");
                 let result = self.snapshot("none");
                 let _ = f::write_json(&run.join("startup-result.json"), &result);
@@ -427,6 +440,14 @@ mod tests {
         drop(fresh);
         assert!(!active());
         std::fs::remove_dir_all(&startup.root).unwrap();
+    }
+    #[test]
+    fn nano_bridge_requires_fresh_request_and_complete_native_cleanup() {
+        let good=json!({"status":"vin_received","usb_closed":true,"channel_cleanup":true,"hardware":"VCX-NANO","origin":"macos-native-cdc-serial","vehicle_tx":2,"host_vehicle_request_attempts":1,"host_vehicle_requests_written":1,"automatic_replay":false,"request_origin":"host-startup-discovery","vin":"YS3FD49YX41000001"});
+        assert!(from_probe("vcx_nano_bridge",&good).is_ok());
+        for (field,value) in [("usb_closed",json!(false)),("channel_cleanup",json!(false)),("hardware",json!("CHIPSOFT")),("origin",json!("saved")),("vehicle_tx",json!(3)),("host_vehicle_requests_written",json!(0)),("host_vehicle_request_attempts",json!(2)),("automatic_replay",json!(true)),("request_origin",json!("host-transport-probe")),("vin",json!("YS3PARTIAL"))] {
+            let mut bad=good.clone();bad[field]=value;assert!(from_probe("vcx_nano_bridge",&bad).is_err(),"{field}");
+        }
     }
     fn probe() -> Value {
         json!({"status":"vin_received","bluetooth_closed":true,"automatic_replay":false,"host_vehicle_request_attempts":1,"host_vehicle_requests_written":1,"result":{"request_origin":"host-startup-discovery","vin":"YS3FD49YX41000001"}})

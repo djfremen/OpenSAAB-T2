@@ -4,7 +4,7 @@
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 if ([IntPtr]::Size -ne 4) { throw '32-bit process required' }
-Add-Type -TypeDefinition @'
+$workerSource = @'
 using System;
 using System.Diagnostics;
 using System.Collections.Generic;
@@ -12,32 +12,44 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 public static class VcxT8Vin {
- const string Dll = @"C:\ProgramData\VCX\Apps\PASSTHRU\VCXPT32.dll";
  [StructLayout(LayoutKind.Sequential)]
  public struct Msg {
   public uint ProtocolID, RxStatus, TxFlags, Timestamp, DataSize, ExtraDataIndex;
   [MarshalAs(UnmanagedType.ByValArray, SizeConst=4128)] public byte[] Data;
  }
- [DllImport(Dll, CallingConvention=CallingConvention.StdCall)] static extern uint PassThruOpen(IntPtr name, out uint id);
- [DllImport(Dll, CallingConvention=CallingConvention.StdCall)] static extern uint PassThruClose(uint id);
- [DllImport(Dll, CallingConvention=CallingConvention.StdCall)] static extern uint PassThruConnect(uint device, uint protocol, uint flags, uint baud, out uint channel);
- [DllImport(Dll, CallingConvention=CallingConvention.StdCall)] static extern uint PassThruDisconnect(uint channel);
- [DllImport(Dll, CallingConvention=CallingConvention.StdCall)] static extern uint PassThruStartMsgFilter(uint channel, uint type, ref Msg mask, ref Msg pattern, ref Msg flow, out uint filter);
- [DllImport(Dll, CallingConvention=CallingConvention.StdCall)] static extern uint PassThruStopMsgFilter(uint channel, uint filter);
- [DllImport(Dll, CallingConvention=CallingConvention.StdCall)] static extern uint PassThruWriteMsgs(uint channel, ref Msg msg, ref uint count, uint timeout);
- [DllImport(Dll, CallingConvention=CallingConvention.StdCall)] static extern uint PassThruReadMsgs(uint channel, [In,Out] ref Msg msg, ref uint count, uint timeout);
- [DllImport(Dll, CallingConvention=CallingConvention.StdCall)] static extern uint PassThruGetLastError(StringBuilder text);
- [DllImport(Dll, EntryPoint="PassThruIoctl", CallingConvention=CallingConvention.StdCall)] static extern uint ReadVoltage(uint device, uint ioctl, IntPtr input, out uint millivolts);
- [DllImport(Dll, CallingConvention=CallingConvention.StdCall)] static extern uint PassThruReadVersion(uint device, StringBuilder firmware, StringBuilder dll, StringBuilder api);
+ [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint D_PassThruOpen(IntPtr name, out uint id);
+ static uint PassThruOpen(IntPtr name, out uint id){return NanoJ2534Provider.Export<D_PassThruOpen>("PassThruOpen")(name,out id);}
+ [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint D_PassThruClose(uint id);
+ static uint PassThruClose(uint id){return NanoJ2534Provider.Export<D_PassThruClose>("PassThruClose")(id);}
+ [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint D_PassThruConnect(uint device, uint protocol, uint flags, uint baud, out uint channel);
+ static uint PassThruConnect(uint device, uint protocol, uint flags, uint baud, out uint channel){return NanoJ2534Provider.Export<D_PassThruConnect>("PassThruConnect")(device,protocol,flags,baud,out channel);}
+ [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint D_PassThruDisconnect(uint channel);
+ static uint PassThruDisconnect(uint channel){return NanoJ2534Provider.Export<D_PassThruDisconnect>("PassThruDisconnect")(channel);}
+ [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint D_PassThruStartMsgFilter(uint channel, uint type, ref Msg mask, ref Msg pattern, ref Msg flow, out uint filter);
+ static uint PassThruStartMsgFilter(uint channel, uint type, ref Msg mask, ref Msg pattern, ref Msg flow, out uint filter){return NanoJ2534Provider.Export<D_PassThruStartMsgFilter>("PassThruStartMsgFilter")(channel,type,ref mask,ref pattern,ref flow,out filter);}
+ [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint D_PassThruStopMsgFilter(uint channel, uint filter);
+ static uint PassThruStopMsgFilter(uint channel, uint filter){return NanoJ2534Provider.Export<D_PassThruStopMsgFilter>("PassThruStopMsgFilter")(channel,filter);}
+ [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint D_PassThruWriteMsgs(uint channel, ref Msg msg, ref uint count, uint timeout);
+ static uint PassThruWriteMsgs(uint channel, ref Msg msg, ref uint count, uint timeout){return NanoJ2534Provider.Export<D_PassThruWriteMsgs>("PassThruWriteMsgs")(channel,ref msg,ref count,timeout);}
+ [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint D_PassThruReadMsgs(uint channel, [In,Out] ref Msg msg, ref uint count, uint timeout);
+ static uint PassThruReadMsgs(uint channel, [In,Out] ref Msg msg, ref uint count, uint timeout){return NanoJ2534Provider.Export<D_PassThruReadMsgs>("PassThruReadMsgs")(channel,ref msg,ref count,timeout);}
+ [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint D_PassThruGetLastError(StringBuilder text);
+ static uint PassThruGetLastError(StringBuilder text){return NanoJ2534Provider.Export<D_PassThruGetLastError>("PassThruGetLastError")(text);}
+ [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint D_ReadVoltage(uint device, uint ioctl, IntPtr input, out uint millivolts);
+ static uint ReadVoltage(uint device, uint ioctl, IntPtr input, out uint millivolts){return NanoJ2534Provider.Export<D_ReadVoltage>("PassThruIoctl")(device,ioctl,input,out millivolts);}
+ [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint D_PassThruReadVersion(uint device, StringBuilder firmware, StringBuilder dll, StringBuilder api);
+ static uint PassThruReadVersion(uint device, StringBuilder firmware, StringBuilder dll, StringBuilder api){return NanoJ2534Provider.Export<D_PassThruReadVersion>("PassThruReadVersion")(device,firmware,dll,api);}
  static List<string> summaries = new List<string>();
- public static bool IsNanoFirmware(string firmware) {
-  return Regex.IsMatch((firmware ?? "").Trim(),@"(?:^|[ \t])VCX-NANO(?:[ \t]|$)",RegexOptions.IgnoreCase);
- }
+ public static bool IsNanoFirmware(string firmware) { return NanoProviderSelection.IsNanoFirmware(firmware); }
  static Stopwatch clock = Stopwatch.StartNew();
  static void Log(string s) { Console.WriteLine("{0:o} +{1}ms {2}", DateTime.UtcNow, clock.ElapsedMilliseconds, s); Console.Out.Flush(); }
  static void Check(string call, uint rc) {
   Log(call+" rc=0x"+rc.ToString("X8"));
   if(rc!=0) { var s=new StringBuilder(1024); PassThruGetLastError(s); throw new Exception(call+": "+s); }
+ }
+ static void Cleanup(string call, Func<uint> action) {
+  try { Log(call+" rc=0x"+action().ToString("X8")); }
+  catch(Exception e) { Log("CLEANUP_ERROR "+call+" "+e.Message); }
  }
  static Msg Message(uint id, params byte[] payload) {
   var m=new Msg { ProtocolID=6, Data=new byte[4128], DataSize=(uint)(4+payload.Length) };
@@ -129,14 +141,17 @@ public static class VcxT8Vin {
    return 0;
   } catch(Exception e) { Log("ERROR "+e.Message);return 1; }
   finally {
-   if(filtered) { Log("CALL PassThruStopMsgFilter channel="+channel+" filter="+filter); Log("PassThruStopMsgFilter rc=0x"+PassThruStopMsgFilter(channel,filter).ToString("X8")); }
-   if(connected) { Log("CALL PassThruDisconnect channel="+channel); Log("PassThruDisconnect rc=0x"+PassThruDisconnect(channel).ToString("X8")); }
-   if(opened) { Log("CALL PassThruClose device="+device); Log("PassThruClose rc=0x"+PassThruClose(device).ToString("X8")); }
+   if(filtered) { Log("CALL PassThruStopMsgFilter channel="+channel+" filter="+filter); Cleanup("PassThruStopMsgFilter",delegate {return PassThruStopMsgFilter(channel,filter);}); }
+   if(connected) { Log("CALL PassThruDisconnect channel="+channel); Cleanup("PassThruDisconnect",delegate {return PassThruDisconnect(channel);}); }
+   if(opened) { Log("CALL PassThruClose device="+device); Cleanup("PassThruClose",delegate {return PassThruClose(device);}); }
+   NanoJ2534Provider.Release();
    foreach(string summary in summaries)Log(summary);
   }
  }
 }
 '@
+$loaderPath=Join-Path $env:OPENSAAB_NANO_ROOT 'adapter-tools\j2534_provider.cs'
+Add-Type -TypeDefinition ($workerSource + "`n" + (Get-Content -LiteralPath $loaderPath -Raw))
 $result=[VcxT8Vin]::Run()
 Write-Output ('PROBE_RESULT='+$result)
 exit $result

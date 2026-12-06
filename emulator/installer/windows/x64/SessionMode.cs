@@ -11,16 +11,16 @@ static class SessionMode
     public static string Label(ChipsoftSessionMode mode)
     {
         switch (mode) {
-            case ChipsoftSessionMode.FullNative: return "Full native control";
+            case ChipsoftSessionMode.FullNative: return "Full session";
             case ChipsoftSessionMode.Seeds: return "Collect security seeds";
-            default: return "Read-only diagnostics";
+            default: return "Read-only";
         }
     }
     public static string Arguments(bool live, WindowsTransport transport, ChipsoftSessionMode mode)
     {
         if (!live) return "";
-        if (transport == WindowsTransport.VendorJ2534 && mode != ChipsoftSessionMode.ReadOnly)
-            throw new InvalidOperationException("The OEM comparison route supports Read-only diagnostics. Select OpenSAAB direct USB/CDC for seed collection or full native control.");
+        if (TransportPlan.IsJ2534(transport) && mode != ChipsoftSessionMode.ReadOnly)
+            throw new InvalidOperationException("J2534 preview routes support Read-only diagnostics. Select OpenSAAB direct USB/CDC for seed collection or full native control.");
         return mode == ChipsoftSessionMode.Seeds ? " --candi-chipsoft-seeds" : "";
     }
     public static void EnvironmentFor(ProcessStartInfo info, bool live, WindowsTransport transport, ChipsoftSessionMode mode)
@@ -31,7 +31,6 @@ static class SessionMode
     }
     public static ChipsoftSessionMode Load(string state)
     {
-        try { if (File.ReadAllText(Path.Combine(state, "chipsoft-session-mode.txt")).Trim() == "ReadOnly") return ChipsoftSessionMode.ReadOnly; } catch (IOException) { }
         return Default;
     }
     public static void Save(string state, ChipsoftSessionMode mode)

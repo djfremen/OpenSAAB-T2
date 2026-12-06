@@ -12,7 +12,7 @@ public static class VcxNativeBridge {
  const string Dll=@"C:\Program Files (x86)\CHIPSOFT_J2534_Pro_Driver\j2534_interface.dll";
  const string Adapter="chipsoft-pro";
 #else
- const string Dll=@"C:\ProgramData\VCX\Apps\PASSTHRU\VCXPT32.dll";
+ const string Dll="explicit Nano provider";
  const string Adapter="nano";
 #endif
  [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint period);
@@ -23,6 +23,7 @@ public static class VcxNativeBridge {
  }
  [StructLayout(LayoutKind.Sequential)] struct Config { public uint Parameter,Value; }
  [StructLayout(LayoutKind.Sequential)] struct ConfigList { public uint Count; public IntPtr Items; }
+#if CHIPSOFT_PRO
  [DllImport(Dll,CallingConvention=CallingConvention.StdCall)] static extern uint PassThruOpen(IntPtr name,out uint device);
  [DllImport(Dll,CallingConvention=CallingConvention.StdCall)] static extern uint PassThruClose(uint device);
  [DllImport(Dll,CallingConvention=CallingConvention.StdCall)] static extern uint PassThruConnect(uint device,uint protocol,uint flags,uint baud,out uint channel);
@@ -34,7 +35,32 @@ public static class VcxNativeBridge {
  [DllImport(Dll,EntryPoint="PassThruIoctl",CallingConvention=CallingConvention.StdCall)] static extern uint SetConfig(uint channel,uint ioctl,ref ConfigList list,IntPtr output);
  [DllImport(Dll,CallingConvention=CallingConvention.StdCall)] static extern uint PassThruReadVersion(uint device,StringBuilder firmware,StringBuilder dll,StringBuilder api);
  [DllImport(Dll,CallingConvention=CallingConvention.StdCall)] static extern uint PassThruGetLastError(StringBuilder description);
+#else
+ [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint D_PassThruOpen(IntPtr name,out uint device);
+ static uint PassThruOpen(IntPtr name,out uint device){return NanoJ2534Provider.Export<D_PassThruOpen>("PassThruOpen")(name,out device);}
+ [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint D_PassThruClose(uint device);
+ static uint PassThruClose(uint device){return NanoJ2534Provider.Export<D_PassThruClose>("PassThruClose")(device);}
+ [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint D_PassThruConnect(uint device,uint protocol,uint flags,uint baud,out uint channel);
+ static uint PassThruConnect(uint device,uint protocol,uint flags,uint baud,out uint channel){return NanoJ2534Provider.Export<D_PassThruConnect>("PassThruConnect")(device,protocol,flags,baud,out channel);}
+ [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint D_PassThruDisconnect(uint channel);
+ static uint PassThruDisconnect(uint channel){return NanoJ2534Provider.Export<D_PassThruDisconnect>("PassThruDisconnect")(channel);}
+ [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint D_PassThruStartMsgFilter(uint channel,uint type,ref Msg mask,ref Msg pattern,IntPtr flow,out uint filter);
+ static uint PassThruStartMsgFilter(uint channel,uint type,ref Msg mask,ref Msg pattern,IntPtr flow,out uint filter){return NanoJ2534Provider.Export<D_PassThruStartMsgFilter>("PassThruStartMsgFilter")(channel,type,ref mask,ref pattern,flow,out filter);}
+ [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint D_PassThruStopMsgFilter(uint channel,uint filter);
+ static uint PassThruStopMsgFilter(uint channel,uint filter){return NanoJ2534Provider.Export<D_PassThruStopMsgFilter>("PassThruStopMsgFilter")(channel,filter);}
+ [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint D_PassThruReadMsgs(uint channel,ref Msg message,ref uint count,uint timeout);
+ static uint PassThruReadMsgs(uint channel,ref Msg message,ref uint count,uint timeout){return NanoJ2534Provider.Export<D_PassThruReadMsgs>("PassThruReadMsgs")(channel,ref message,ref count,timeout);}
+ [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint D_PassThruWriteMsgs(uint channel,ref Msg message,ref uint count,uint timeout);
+ static uint PassThruWriteMsgs(uint channel,ref Msg message,ref uint count,uint timeout){return NanoJ2534Provider.Export<D_PassThruWriteMsgs>("PassThruWriteMsgs")(channel,ref message,ref count,timeout);}
+ [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint D_SetConfig(uint channel,uint ioctl,ref ConfigList list,IntPtr output);
+ static uint SetConfig(uint channel,uint ioctl,ref ConfigList list,IntPtr output){return NanoJ2534Provider.Export<D_SetConfig>("PassThruIoctl")(channel,ioctl,ref list,output);}
+ [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint D_PassThruReadVersion(uint device,StringBuilder firmware,StringBuilder dll,StringBuilder api);
+ static uint PassThruReadVersion(uint device,StringBuilder firmware,StringBuilder dll,StringBuilder api){return NanoJ2534Provider.Export<D_PassThruReadVersion>("PassThruReadVersion")(device,firmware,dll,api);}
+ [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint D_PassThruGetLastError(StringBuilder description);
+ static uint PassThruGetLastError(StringBuilder description){return NanoJ2534Provider.Export<D_PassThruGetLastError>("PassThruGetLastError")(description);}
+#endif
  static void Log(string s){Console.WriteLine("BRIDGE "+s);Console.Out.Flush();}
+ static bool Cleanup(string label,Func<uint> action){try{uint rc=action();Log(label+" "+rc);return rc==0;}catch(Exception e){Log(label+" ERROR "+e.Message);return false;}}
  static void Check(string call,uint rc){Log("CALL "+call+" rc="+rc.ToString("X8"));if(rc!=0){var error=new StringBuilder(1024);uint erc=PassThruGetLastError(error);throw new Exception(call+" failed "+rc.ToString("X8")+" last_error_rc="+erc.ToString("X8")+" detail="+error);}}
  static Msg Message(uint protocol,uint id,byte[] payload){var m=new Msg{ProtocolID=protocol,Data=new byte[4128],DataSize=(uint)(payload.Length+4)};m.Data[0]=(byte)(id>>24);m.Data[1]=(byte)(id>>16);m.Data[2]=(byte)(id>>8);m.Data[3]=(byte)id;Array.Copy(payload,0,m.Data,4,payload.Length);return m;}
  static void Configure(uint channel,uint parameter,uint value){IntPtr p=Marshal.AllocHGlobal(8);try{Marshal.StructureToPtr(new Config{Parameter=parameter,Value=value},p,false);var list=new ConfigList{Count=1,Items=p};Check("SET_CONFIG "+parameter.ToString("X")+"="+value.ToString("X"),SetConfig(channel,2,ref list,IntPtr.Zero));}finally{Marshal.FreeHGlobal(p);}}
@@ -135,6 +161,9 @@ public static class VcxNativeBridge {
  public static int Run(bool seeds){return Run(seeds,false);}
  public static int Run(bool seeds,bool seatbelt){return Run(seeds,seatbelt,35672);}
  public static int Run(bool seeds,bool seatbelt,int port){
+#if !CHIPSOFT_PRO
+  try { NanoProviderSelection.FromEnvironment().RequireFirmwareTransport(); } catch(Exception e) { Log("ERROR "+e.Message); return 2; }
+#endif
   if(seatbelt && (seeds || Adapter!="chipsoft-pro")){Log("ERROR invalid seatbelt mode");return 2;}
   SeatbeltPolicy policy=null;
   uint device=0;uint[] channels=new uint[3],filters=new uint[3];bool opened=false;bool[] connected=new bool[3],filtered=new bool[3],emptyLogged=new bool[3];bool cleanup=true;int result=1;
@@ -156,6 +185,9 @@ public static class VcxNativeBridge {
    var firmware=new StringBuilder(256);var dllVersion=new StringBuilder(256);var api=new StringBuilder(256);
    Check("VERSION",PassThruReadVersion(device,firmware,dllVersion,api));
    Log("IDENTITY firmware="+firmware+" dll="+dllVersion+" api="+api);
+#if !CHIPSOFT_PRO
+   if(!NanoProviderSelection.IsNanoFirmware(firmware.ToString()))throw new Exception("Selected adapter is not VCX-NANO; no channel opened");
+#endif
    foreach(int c in new int[]{0,2}){
     uint protocol=c==0?5u:0x8008u;uint baud=c==0?500000u:33333u;
     Check("CONNECT controller="+c+" protocol="+protocol+" baud="+baud,PassThruConnect(device,protocol,0,baud,out channels[c]));connected[c]=true;
@@ -215,10 +247,13 @@ public static class VcxNativeBridge {
   }catch(Exception e){Log("ERROR "+e.Message);}
   finally{
    foreach(int c in new int[]{2,0}){
-    if(filtered[c]){uint rc=PassThruStopMsgFilter(channels[c],filters[c]);Log("CLEAN FILTER "+c+" "+rc);cleanup &= rc==0;}
-    if(connected[c]){uint rc=PassThruDisconnect(channels[c]);Log("CLEAN CHANNEL "+c+" "+rc);cleanup &= rc==0;}
+    if(filtered[c])cleanup &= Cleanup("CLEAN FILTER "+c,delegate{return PassThruStopMsgFilter(channels[c],filters[c]);});
+    if(connected[c])cleanup &= Cleanup("CLEAN CHANNEL "+c,delegate{return PassThruDisconnect(channels[c]);});
    }
-   if(opened){uint rc=PassThruClose(device);Log("CLEAN DEVICE "+rc);cleanup &= rc==0;}
+   if(opened)cleanup &= Cleanup("CLEAN DEVICE",delegate{return PassThruClose(device);});
+ #if !CHIPSOFT_PRO
+   cleanup &= NanoJ2534Provider.Release();
+ #endif
    if(timerResolution){uint rc=timeEndPeriod(1);Log("CLEAN TIMER "+rc);cleanup &= rc==0;}
    if(client!=null)client.Close();if(listener!=null)listener.Stop();
    if(guard!=null)guard.Dispose();timer.Dispose();Log("EXIT "+(cleanup?result:5));

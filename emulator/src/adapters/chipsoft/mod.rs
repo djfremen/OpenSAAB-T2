@@ -2,6 +2,7 @@
 pub mod backend;
 pub mod channel;
 pub mod dtc;
+pub mod init;
 pub mod probe;
 pub mod protocol;
 #[cfg(target_os = "macos")]

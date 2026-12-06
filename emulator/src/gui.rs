@@ -70,12 +70,11 @@ pub struct GuiRunner {
 }
 
 fn window_title(candi_active: bool, focused: bool) -> &'static str {
-    match (candi_active, focused) {
-        (true, true) => "TECH2-SCREEN · CANDI",
-        (true, false) => "TECH2-SCREEN · CANDI — click to focus",
-        (false, true) => "TECH2-SCREEN",
-        (false, false) => "TECH2-SCREEN — click to focus keyboard",
-    }
+    static TITLES:std::sync::LazyLock<[String;4]>=std::sync::LazyLock::new(|| {
+        let name=tech2_emu::product_identity::display_name();
+        [name.to_owned(),format!("{name} — click to focus keyboard"),format!("{name} · CANDI"),format!("{name} · CANDI — click to focus")]
+    });
+    &TITLES[usize::from(candi_active)*2+usize::from(!focused)]
 }
 
 fn draw_candi_badge(frame: &mut [u32]) {
@@ -97,11 +96,7 @@ impl GuiRunner {
         let mut window = None;
         let enabled = !headless;
         let width = WIDTH;
-        let title = if candi_active {
-            "TECH2-SCREEN · CANDI"
-        } else {
-            "TECH2-SCREEN"
-        };
+        let title = window_title(candi_active, true);
 
         if enabled {
             // Keep the complete scanner and console visible on Windows laptops
@@ -303,7 +298,7 @@ impl GuiRunner {
                     self.controls.focus_lost();
                 }
                 if let Some(auto) = &mut driver {
-                    match auto.observe(&bus.screen_text(), insns) {
+                    match auto.observe_verified(&bus.screen_text(), insns, bus.guest_splash_reached()) {
                         Ok(Some(event)) => {
                             if let Some(key) = event.key {
                                 bus.press_key(key);
@@ -365,9 +360,10 @@ impl GuiRunner {
                         let saved: crate::recovery::Checkpoint = checkpoint.take().unwrap();
                         saved.restore(cpu, bus);
                         notice_until = Some(Instant::now() + Duration::from_secs(4));
-                        win.set_title(
-                            "TECH2-SCREEN — operation cancelled; returned to previous menu",
-                        );
+                        win.set_title(&format!(
+                            "{} — operation cancelled; returned to previous menu",
+                            tech2_emu::product_identity::display_name(),
+                        ));
                     } else {
                         let action =
                             recovery_dialog(win, &mut self.frame_buf, self.width, reason, false)?;
@@ -379,7 +375,7 @@ impl GuiRunner {
                     self.controls.attach(win);
                 } else {
                     let remaining = 5u64.saturating_sub(started.elapsed().as_secs());
-                    win.set_title(&format!("TECH2-SCREEN — no response; back in {remaining}s (Esc: back, F12: recovery)"));
+                    win.set_title(&format!("{} — no response; back in {remaining}s (Esc: back, F12: recovery)", tech2_emu::product_identity::display_name()));
                 }
                 // No transport exists in this build. Keep pumping native events
                 // while pausing guest retries, so they cannot race into an assert.
@@ -446,7 +442,7 @@ impl GuiRunner {
                 break;
             }
             if self.controls.recovery_requested {
-                let blocked = crate::recovery::unavailable_reason(&bus.screen_text());
+                let blocked = crate::recovery::automatic_reason(bus, false);
                 let reason = blocked.unwrap_or(
                     "Scanner paused. Continue, restart to clear the current operation, or quit.",
                 );
@@ -511,7 +507,7 @@ impl GuiRunner {
                     message: format!("trace persistence: {message}"),
                 });
             }
-            if let Some(reason) = crate::recovery::unavailable_reason(&bus.screen_text()) {
+            if let Some(reason) = crate::recovery::automatic_reason(bus, false) {
                 bus.trace_event("host_recovery", reason);
                 bus.trace
                     .check()
@@ -605,7 +601,7 @@ fn recovery_dialog(
     reason: &str,
     resume: bool,
 ) -> Result<Action, GuiError> {
-    win.set_title("Tech2 Emulator — Recovery");
+    win.set_title(&format!("{} — Recovery", tech2_emu::product_identity::display_name()));
     let (sender, receiver) = mpsc::channel();
     win.set_input_callback(Box::new(DialogInput(sender)));
     let mut dialog = vec![0x00151d29; 320 * 240];

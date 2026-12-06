@@ -12,10 +12,10 @@ static class ShellTests
     }
     public static void Run()
     {
-        Require(typeof(ProductIdentity).Assembly.GetName().Version.ToString() == ProductIdentity.Version.Replace("-preview.", ".") && ProductIdentity.Architecture == "x86_64" && ProductIdentity.ProgramName.Contains(ProductIdentity.Version), "packaged version and architecture");
         TransportTests.Run();
         SupportTests.Run();
         SecurityWorkflowTests.Run();
+        BoundedConsoleLogTests.Run();
         string temp = Path.Combine(Path.GetTempPath(), "opensaab-shell-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temp);
         try

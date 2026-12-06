@@ -53,17 +53,8 @@ static class SecurityPassword
 {
     static string PathFor(string state){return Path.Combine(state,"security-password.dpapi");}
     public static string Read(string state){try{return Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(PathFor(state)),null,DataProtectionScope.CurrentUser));}catch(IOException){return null;}catch(CryptographicException){return null;}}
-    public static string ReadValidated(string state) { var value=Read(state); if(value==null)return null; try{SecurityAccessGate.Authorize(value);return value;}catch(IOException){Forget(state);return null;} }
     public static void Save(string state,string password){File.WriteAllBytes(PathFor(state),ProtectedData.Protect(Encoding.UTF8.GetBytes(password),null,DataProtectionScope.CurrentUser));}
     public static void Forget(string state){if(File.Exists(PathFor(state)))File.Delete(PathFor(state));}
-}
-static class SecurityAccessGate
-{
-    public static void Authorize(string password, bool cancelled=false)
-    {
-        var result=DesktopWorker.Call(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"opensaab-security.exe"),new Dictionary<string,object>{{"op","authorize"},{"password",password},{"cancelled",cancelled}});
-        if(!Object.Equals(result["authorized"],true))throw new IOException("Security access password was not accepted.");
-    }
 }
 sealed class SecurityJob
 {
@@ -76,9 +67,8 @@ sealed class SecurityJob
 }
 static class SecurityHTTP
 {
-    public static HttpWebRequest Request(string endpoint,string primary,string fallback,string password,byte[] body,string accessPassword)
+    public static HttpWebRequest Request(string endpoint,string primary,string fallback,string password,byte[] body)
     {
-        SecurityAccessGate.Authorize(accessPassword);
         if(endpoint!=primary&&endpoint!=fallback)throw new IOException("Unexpected security endpoint");
         var uri=new Uri(endpoint);
         if(uri.Scheme!="https"||!uri.IsDefaultPort||uri.UserInfo!=""||uri.Query!=""||uri.Fragment!=""||body.Length>65536)throw new IOException("Invalid security request");
@@ -90,12 +80,12 @@ static class SecurityHTTP
         if(password!=null){r.Headers["Authorization"]="Bearer "+password;r.Headers["X-OpenSAAB-Consent"]="security-storage-24h-v1";}
         return r;
     }
-    public static SupportReply Post(string endpoint,string primary,string fallback,Dictionary<string,object> payload,string password,SecurityJob job,string accessPassword)
+    public static SupportReply Post(string endpoint,string primary,string fallback,Dictionary<string,object> payload,string password,SecurityJob job)
     {
         var result=new SupportReply();HttpWebRequest request=null;
         try {
             if(job.Cancelled)throw new OperationCanceledException();
-            byte[] body=Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(payload));request=Request(endpoint,primary,fallback,password,body,accessPassword);job.Attach(request);
+            byte[] body=Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(payload));request=Request(endpoint,primary,fallback,password,body);job.Attach(request);
             using(var deadline=new System.Threading.Timer(_=>request.Abort(),null,45000,System.Threading.Timeout.Infinite)){
                 using(var stream=request.GetRequestStream())stream.Write(body,0,body.Length);
                 HttpWebResponse response;try{response=(HttpWebResponse)request.GetResponse();}catch(WebException e){if(e.Response==null)throw;response=(HttpWebResponse)e.Response;}
@@ -109,19 +99,26 @@ static class SecurityHTTP
 }
 sealed partial class SessionWindow
 {
-    bool PreviewSecurityNoPrompt {get{return ProductIdentity.PreviewSecurityNoPrompt;}}
+    // Common policy: every channel uses internal service compatibility auth,
+    // never an operator password or feature entitlement.
+    const string SecurityAccessMode = "no_operator_password";
+    string activeSecurityPassword;
     string SecurityWorker {get{return Path.Combine(root,"opensaab-security.exe");}}
     SecurityJob securityJob;bool securityWorkflowChecking;DateTime securityWorkflowPoll=DateTime.MinValue;string transferRun; bool securityNavigating; long securityNavigationGeneration; Dictionary<string,object> securityNavigation=new Dictionary<string,object>();
     Dictionary<string,object> SecurityCall(string op,params object[] pairs)
     {
-        var v=new Dictionary<string,object>{{"op",op}};for(int i=0;i<pairs.Length;i+=2)v[(string)pairs[i]]=pairs[i+1];return DesktopWorker.Call(SecurityWorker,v);
+        var v=new Dictionary<string,object>{{"op",op}};for(int i=0;i<pairs.Length;i+=2)v[(string)pairs[i]]=pairs[i+1];
+        if(op=="authorize"||op=="prepare"||op=="prepare_existing"||op=="http_result"||op=="import"){
+            v["password"]="OpenSAAB";
+        }
+        return DesktopWorker.Call(SecurityWorker,v);
     }
     async void SecurityWorkflowTick()
     {
         if(securityWorkflowChecking||busy||!Running||(DateTime.UtcNow-securityWorkflowPoll).TotalSeconds<1)return;
         securityWorkflowPoll=DateTime.UtcNow;securityWorkflowChecking=true;var current=session;long generation=securityNavigationGeneration;bool navigate=securityNavigating&&current.CanAcceptMenuKey;var nav=securityNavigation;string vehicleVin=SecurityObservation().ContainsKey("vin")?SecurityObservation()["vin"]:"";
         try{
-            var observed=await Task.Run(()=>{string path=Path.Combine(current.RunDirectory,"screen.txt");if(new FileInfo(path).Length>8192)throw new IOException();string screen=SessionSnapshot.Text(path);var result=SecurityCall("observe","screen",screen);
+            var observed=await Task.Run(()=>{string path=Path.Combine(current.RunDirectory,"screen.txt");if(new FileInfo(path).Length>8192)throw new IOException();string screen=SessionSnapshot.Text(path);var result=SecurityCall("observe","screen",screen,"run",current.RunDirectory);
                 if(navigate)result["navigation_result"]=SecurityCall("navigate","screen",screen,"vin",vehicleVin,"navigation",nav,"now_ms",(long)(DateTime.UtcNow-new DateTime(1970,1,1)).TotalMilliseconds);return result;});
             if(session==current&&!busy&&Object.Equals(observed["transfer"],true)){
                 securityNavigating=false;if(transferRun!=current.RunDirectory){transferRun=current.RunDirectory;status.Text="[PRE-AUTH] · Collection ready. Actions → Process security data.";}
@@ -135,30 +132,24 @@ sealed partial class SessionWindow
     {
         if(busy)return;
         if(transport!=WindowsTransport.ChipsoftDirect){TextDialog("Get Security Access","Select OpenSAAB direct USB/CDC first. The OEM comparison stays read-only.",true);return;}
-        if(MessageBox.Show(this,"Restart the original firmware with fresh security data? Existing sessions and downloaded firmware are preserved. OpenSAAB will navigate to Get Security Access. Follow the physical ignition-key prompts yourself.","Collect fresh security data",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK)return;
+        bool? guided=null;
+        using(var choice=Dialog("Collect fresh security data",650,300)){
+            var text=new Label{Dock=DockStyle.Fill,Text="Use a fresh working card; existing data is preserved. Manual collection leaves navigation to you. Guidance handles recognized English menus only. Follow physical ignition prompts yourself. Upload requires separate processing consent.",Padding=new Padding(12)};
+            var buttons=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=58};
+            buttons.Controls.Add(Button("Manual collection",()=>{guided=false;choice.Close();},true));
+            buttons.Controls.Add(Button("Guided collection",()=>{guided=true;choice.Close();}));
+            buttons.Controls.Add(Button("Cancel",()=>choice.Close()));choice.Controls.Add(text);choice.Controls.Add(buttons);choice.ShowDialog(this);
+        }
+        if(!guided.HasValue)return;
         SetBusy(true);try{await Stop();}finally{SetBusy(false);}
         mode=ChipsoftSessionMode.Seeds;
         if(adapter==null||String.IsNullOrEmpty(adapter.Port))await Connect(true);else await Start(true,true);
-        if(Running){securityNavigation=new Dictionary<string,object>();securityNavigationGeneration++;securityNavigating=true;transferRun=null;status.Text="Collecting security data · Follow the original ignition prompts.";}
+        if(Running){securityNavigation=new Dictionary<string,object>();securityNavigationGeneration++;securityNavigating=guided.Value;transferRun=null;status.Text="Collecting security data · Follow the original ignition prompts.";}
     }
-    string AskSecurityPassword()
-    {
-        if(PreviewSecurityNoPrompt)return "OpenSAAB";
-        using(var f=Dialog("Security Access Password",540,260)){
-            var field=new TextBox{UseSystemPasswordChar=true,Dock=DockStyle.Top,MaxLength=512};
-            var remember=new CheckBox{Text="Remember for this Windows user (encrypted)",Dock=DockStyle.Top,Height=36};
-            var help=new Label{Text="Enter your existing OpenSAAB security-service password. Case matters. This is separate from your Windows login.",Dock=DockStyle.Top,Height=82,Padding=new Padding(10)};
-            string password=null;var buttons=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=54};
-            buttons.Controls.Add(Button("Continue",()=>{try{SecurityAccessGate.Authorize(field.Text);}catch(IOException){MessageBox.Show(f,"Enter the case-sensitive OpenSAAB security access password.","Security access",MessageBoxButtons.OK,MessageBoxIcon.Warning);return;}password=field.Text;if(remember.Checked)SecurityPassword.Save(state,password);field.Clear();f.Close();},true));
-            buttons.Controls.Add(Button("Cancel",()=>f.Close()));foreach(Control b in buttons.Controls){b.Dock=DockStyle.None;b.Size=new Size(160,45);}
-            f.Controls.Add(remember);f.Controls.Add(field);f.Controls.Add(help);f.Controls.Add(buttons);f.Shown+=delegate{field.Focus();};f.ShowDialog(this);return password;
-        }
-    }
-    void PasswordSettings(){if(busy||PreviewSecurityNoPrompt)return;Popup(new[]{"Enter security service password","Forget saved password"},new Action[]{()=>{AskSecurityPassword();},()=>{SecurityPassword.Forget(state);status.Text="Saved service password removed";}});}
     bool? SecurityConsent()
     {
         using(var f=Dialog("Share VIN and process security data",730,400)){
-            var text=new Label{Dock=DockStyle.Fill,Padding=new Padding(15),Text="Send the collected VIN and 714-byte security file to OpenSAAB? It is stored privately for processing and troubleshooting, with deletion scheduled after one day. Request outcome/timing records are kept for seven days. No processed response is archived by the service.\r\n\r\nOpenSAAB is contacted first. Allow fallback also permits sending the same data to Bojer (sas.mysaab.info), a separate service, if OpenSAAB is unreachable or returns an outage. Bojer never receives OpenSAAB authentication credentials.\r\n\r\nThe firmware stops and releases USB before processing. A validated response updates only the security region in a new working card, then firmware restarts automatically when the same adapter is available. Keep the same vehicle and adapter connected."};
+            var text=new Label{Dock=DockStyle.Fill,Padding=new Padding(15),Text="Send the collected VIN and 714-byte security file to OpenSAAB? It is stored privately for processing and troubleshooting, with deletion scheduled after one day. Request outcome/timing records are kept for seven days. No processed response is archived by the service.\r\n\r\nOpenSAAB is contacted first. Allow fallback also permits sending the same data to Bojer (sas.mysaab.info), a separate service, if OpenSAAB is unreachable or returns an outage. Bojer never receives your password.\r\n\r\nThe firmware stops and releases USB before processing. A validated response updates only the security region in a new working card, then firmware restarts automatically when the same adapter is available. Keep the same vehicle and adapter connected."};
             bool? choice=null;var buttons=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=60};
             buttons.Controls.Add(Button("OpenSAAB only",()=>{choice=false;f.Close();},true));buttons.Controls.Add(Button("Allow fallback",()=>{choice=true;f.Close();}));buttons.Controls.Add(Button("Cancel",()=>f.Close()));foreach(Control b in buttons.Controls){b.Dock=DockStyle.None;b.Size=new Size(210,48);}
             f.Controls.Add(text);f.Controls.Add(buttons);f.ShowDialog(this);return choice;
@@ -208,8 +199,9 @@ sealed partial class SessionWindow
         try{available=await Task.Run(()=>SecurityCall("inspect_existing","state",state,"run",run,"firmware",selected));}
         catch(Exception e){SetBusy(false);if(MessageBox.Show(this,e.Message+"\n\nStart a fresh collection through the original firmware? Existing sessions are preserved.","Security collection",MessageBoxButtons.YesNo,MessageBoxIcon.Information)==DialogResult.Yes)BeginFreshSecurity();return;}
         SetBusy(false);if(session!=current||firmware.Selected.id!=selected)return;
-        string password=PreviewSecurityNoPrompt?"OpenSAAB":SecurityPassword.ReadValidated(state)??AskSecurityPassword();if(String.IsNullOrEmpty(password))return;
+        string password="OpenSAAB";
         bool? consent=SecurityConsent();if(!consent.HasValue)return;
+        activeSecurityPassword=password;
         var job=new SecurityJob();securityJob=job;SetBusy(true);string inputHash=(string)available["input_hash"];
         try{
             securityNavigating=false;securityNavigationGeneration++;status.Text="Closing firmware and preserving collected seeds…";await Stop();
@@ -219,21 +211,21 @@ sealed partial class SessionWindow
             if(candidates.Length==1){var a=candidates[0];resume=new AdapterProfile{Id=a.Id,Name=a.Name,Port=a.Port,Driver=a.Driver};try{identity=await ProbeIdentity(resume.Port);}catch(IOException){resume=null;}}
             status.Text="Verifying collected data and contacting OpenSAAB… Actions → Cancel security processing.";
             var result=await Task.Run(()=>{
-                var prepared=SecurityCall("prepare_existing","state",state,"run",run,"firmware",selected,"allow_fallback",consent.Value,"input_hash",inputHash,"password",password,"cancelled",job.Cancelled);
+                var prepared=SecurityCall("prepare_existing","state",state,"run",run,"firmware",selected,"allow_fallback",consent.Value,"input_hash",inputHash);
                 string attempt=(string)prepared["attempt"];job.SetAttempt(attempt);string endpoint=(string)prepared["endpoint"];
                 var endpoints=SecurityCall("endpoints");string primary=(string)endpoints["primary"],fallback=(string)endpoints["fallback"];
                 for(int i=0;i<2;i++){
-                    var reply=SecurityHTTP.Post(endpoint,primary,fallback,(Dictionary<string,object>)prepared["payload"],i==0?password:null,job,password);
-                    var decision=SecurityCall("http_result","status",reply.Status,"network",reply.Network,"primary",i==0,"allow_fallback",consent.Value,"cancelled",job.Cancelled,"password",password);
+                    var reply=SecurityHTTP.Post(endpoint,primary,fallback,(Dictionary<string,object>)prepared["payload"],i==0?password:null,job);
+                    var decision=SecurityCall("http_result","status",reply.Status,"network",reply.Network,"primary",i==0,"allow_fallback",consent.Value,"cancelled",job.Cancelled);
                     string action=(string)decision["action"];
                     if(action=="fallback"){endpoint=(string)decision["endpoint"];continue;}
                     if(action=="unauthorized"){
-                        if(PreviewSecurityNoPrompt)throw new IOException("The security service rejected this developer preview. Update or report the problem.");
                         SecurityPassword.Forget(state);
+                        throw new IOException("The security service rejected the request. Update or report the problem; collected data is preserved.");
                     }
                     if(action!="validate")throw new IOException((string)decision["message"]);
                     var response=new JavaScriptSerializer{MaxJsonLength=1024*1024}.Deserialize<Dictionary<string,object>>(reply.Body);
-                    job.BeginCommit();return SecurityCall("import","attempt",attempt,"provider",endpoint,"response",response,"password",password,"cancelled",job.Cancelled);
+                    job.BeginCommit();return SecurityCall("import","attempt",attempt,"provider",endpoint,"response",response);
                 }
                 throw new IOException("No valid security response. Collected data preserved.");
             });
@@ -245,6 +237,6 @@ sealed partial class SessionWindow
             }
             TextDialog("Security data ready","The response is saved with its timestamp. Connect the original adapter and vehicle, then Connect and start. Processed card data is preserved.",true);
         }catch(Exception e){status.Text="Security processing stopped · Collection preserved for retry";TextDialog("Security access",e.Message,true);}
-        finally{password=null;securityJob=null;SetBusy(false);UpdateSecurity();}
+        finally{password=null;activeSecurityPassword=null;securityJob=null;SetBusy(false);UpdateSecurity();}
     }
 }

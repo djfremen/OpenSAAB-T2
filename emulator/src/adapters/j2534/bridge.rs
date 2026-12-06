@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Persistent raw Windows J2534 backend (Nano or Chipsoft Pro). All TX originates in native CANdi; no diagnostic client.
+//! Persistent raw Windows J2534 backend (Nano, Chipsoft Pro or MDI). All TX originates in native CANdi; no diagnostic client.
 use crate::{
     candi_cpu::{CanFrame, CanTransmission},
     vcx::Connection,
@@ -58,7 +58,11 @@ fn bytes(s: &str) -> Result<Vec<u8>, String> {
 /// A specific experimental mapping: native channel 0's wake helper selects low
 /// GPIO bits 10; capture-backed J2534 operation is SW_CAN_HV_TX, never HS CAN.
 pub fn encode(controller: usize, tx: &CanTransmission) -> Result<String, String> {
-    let flags = crate::can_adapter::electrical_route(controller, tx)?.j2534_flags;
+    let route = crate::can_adapter::electrical_route(controller, tx)?;
+    let flags = match route.mode {
+        crate::can_adapter::ElectricalMode::Data => 0,
+        crate::can_adapter::ElectricalMode::SingleWireWake => 0x400,
+    };
     Ok(format!(
         "TX {controller} {} {flags:04X} {:03X} {}",
         tx.ticket,
@@ -106,12 +110,12 @@ impl Bridge {
         let log = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(directory.join("native-nano.log"))
+            .open(directory.join(if adapter==crate::vcx::J2534Adapter::Mdi {"native-mdi.log"}else{"native-nano.log"}))
             .map_err(|e| e.to_string())?;
         let err = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(directory.join("native-nano-stderr.log"))
+            .open(directory.join(if adapter==crate::vcx::J2534Adapter::Mdi {"native-mdi-stderr.log"}else{"native-nano-stderr.log"}))
             .map_err(|e| e.to_string())?;
         let mut child = command
             .stdin(Stdio::null())
@@ -121,6 +125,7 @@ impl Bridge {
             .map_err(|e| e.to_string())?;
         let stdout = child.stdout.take().unwrap();
         let (out_tx, output) = mpsc::sync_channel(4096);
+        let output_limit=if adapter==crate::vcx::J2534Adapter::Mdi {32 * 1024 * 1024}else{16 * 1024 * 1024};
         let reader = thread::spawn(move || {
             let mut stream = BufReader::new(stdout);
             let mut total = 0usize;
@@ -130,7 +135,7 @@ impl Bridge {
                     Ok(0) => break,
                     Ok(n) => {
                         total += n;
-                        if n > 1024 || total > 16 * 1024 * 1024 {
+                        if n > 1024 || total > output_limit {
                             let _ = out_tx.try_send("BRIDGE ERROR output limit".into());
                             break;
                         }
@@ -273,9 +278,13 @@ impl Bridge {
                         data: data[4..].to_vec(),
                     };
                     frame.validate()?;
-                    if status == 0 {
+                    // J2534-2 bit16 is a real SW-CAN high-voltage receive frame.
+                    // Preserve the original status in the private driver log;
+                    // the bus frame and TX-loopback classification remain distinct.
+                    let frame_status=if c==2 {status & !0x10000}else{status};
+                    if frame_status == 0 {
                         events.push(Event::Received(c, frame));
-                    } else if status == 1 {
+                    } else if frame_status == 1 {
                         let ticket = confirmed_ticket(self.pending[c].as_ref(), &frame)?;
                         self.pending[c] = None;
                         self.confirmations += 1;

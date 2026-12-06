@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Fixed-vocabulary runtime evidence. Never export the source reason or screen.
+pub mod bounded_capture;
 use serde_json::{json, Map, Value};
 
 pub fn stop_code(status: &str, reason: &str) -> &'static str {

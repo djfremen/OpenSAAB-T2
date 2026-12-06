@@ -15,7 +15,7 @@ Consumers build with their checked-in lockfiles (`--locked`).
 `SOURCE_SHA256` pins Cargo.toml, build.rs and every Rust source. The build
 rejects a source change until the package version/pin is deliberately reviewed.
 The report manifest records version and SHA-256 of this pin file. Current pin:
-`d34004c8c619947b9edb61ea710c5c59791ccda87d425bb060bdce2a8f73d65e`.
+`41d0d75ffe4d99a811cb4dcc0e3cfb56ea76889f808df52a9b48305bbdc9b760`.
 
 Verify locally:
 
@@ -63,3 +63,14 @@ preview.43 completed both physical probes and reopened the saved code report.
 Receipt: `releases/consistent-baseline/CARISTA_EVO_PIXEL7_ECM_2026-10-03.json`.
 These bounded reads do not qualify SW-CAN, other ECM families, clear/programming
 services, original-firmware wireless operation or another installed platform.
+
+October 4 source organization: `src/adapters/vlinker_mc_plus.rs` and
+`carista_evo.rs` now own identity, firmware acceptance and initialization profiles.
+Both explicitly use the captured common MIC recipe in `mic.rs`. The coordinator
+selects the validated model's profile and preserves pending diagnostic reads and
+cleanup. Existing wire commands, model/profile IDs and C functions are unchanged.
+`tests/adapter_profiles.rs` fixes the pre-refactor command order and model gates.
+This internal refactor retains package 0.1.3 with a new reviewed source inventory;
+its pin distinguishes it from installed 0.1.3 artifacts. No new native library,
+APK or public release was produced. Historical hardware receipts retain their
+original pin (`d34004c8c619947b9edb61ea710c5c59791ccda87d425bb060bdce2a8f73d65e`). Installed regression is pending.

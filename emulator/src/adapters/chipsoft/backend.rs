@@ -5,7 +5,7 @@ use crate::{
     adapters::common::usb::{SocketUsb, UsbTransport},
     can_adapter::{Backend, CompletionSource, Event},
     candi_cpu::{CanFrame, CanTransmission},
-    chipsoft_channel::{command, decode_read, setup, words, Client, PROTOCOLS},
+    chipsoft_channel::{command, decode_read, disconnect, setup, terminate, words, Client, PROTOCOLS},
 };
 use std::{
     fs::OpenOptions,
@@ -52,28 +52,7 @@ impl Transport {
         }
     }
 }
-// Captured only after original Service > Check Ignition Key Status. This is
-// a diagnostic DeviceControl request, not a general read-service allowance.
-#[derive(Default)]
-struct KeyStatusGate {
-    enabled: bool,
-    sent: u8,
-}
-impl KeyStatusGate {
-    fn allowed(&mut self, controller: usize, tx: &CanTransmission) -> bool {
-        if !self.enabled
-            || self.sent >= 3
-            || controller != 2
-            || tx.frame.id != 0x241
-            || tx.frame.data != [3, 0xae, 3, 2, 0, 0, 0, 0]
-            || crate::can_adapter::electrical_route(controller, tx).is_err()
-        {
-            return false;
-        }
-        self.sent += 1;
-        true
-    }
-}
+use crate::adapters::common::policy::KeyStatusGate;
 pub struct Bridge {
     input: Option<SyncSender<(usize, CanTransmission)>>,
     output: Receiver<Event>,
@@ -326,11 +305,11 @@ impl Bridge {
             })();
             let mut clean = true;
             for i in (0..2).rev() {
-                if opened[i] && c.checked(&command(5, words(&[PROTOCOLS[i]]))).is_err() {
+                if opened[i] && c.checked(&disconnect(PROTOCOLS[i])).is_err() {
                     clean = false;
                 }
             }
-            if c.checked(&command(0x20, vec![])).is_err() {
+            if c.checked(&terminate()).is_err() {
                 clean = false;
             }
             if !c.transport.finish(clean) {
