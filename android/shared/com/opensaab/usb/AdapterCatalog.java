@@ -11,6 +11,8 @@ public final class AdapterCatalog {
         Match(String f,String l,String t,String r,String e,AdapterProfile p){family=f;label=l;transport=t;readiness=r;evidence=e;profile=p;}
     }
     public static Match identify(int vendor,int product){
+        if(vendor==0x0403&&product==0xcc4d)return new Match("tactrix_openport_hint","Tactrix Openport 2.0 detected","USB","Not supported on Android; no driver selected","USB identity is informational only");
+        if(vendor==0x0403&&product==0x6001)return new Match("ftdi_serial_hint","FTDI USB-serial device detected","FTDI serial USB","FTDI VCX Nano support awaits capture validation; no driver selected","This shared FTDI identity does not identify a VCX Nano");
         if(NanoProfile.PROFILE.matches(vendor,product))return new Match("nano_candidate","VCX Nano candidate","CH343 serial USB",
             "Nano backend available; verify adapter identity before use","Captured Nano USB identity; shared USB chip IDs are not firmware identification",NanoProfile.PROFILE);
         if(ChipsoftProfile.PROFILE.matches(vendor,product))return new Match("chipsoft_candidate","Chipsoft Pro candidate","USB CDC serial",

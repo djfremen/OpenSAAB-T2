@@ -5,6 +5,25 @@ package com.opensaab.usb;
 public final class DiagnosticFailure {
     public static String classify(String text) {
         if(text==null)return "unclassified";
+        String lower=text.toLowerCase(java.util.Locale.ROOT);
+        if(lower.contains("mdi serial retrieval timed out")||lower.contains("mdi serial discovery timed out"))return "mdi_discovery_timeout";
+        if(lower.contains("mdi identity transport ended"))return "mdi_discovery_transport_ended";
+        if(lower.contains("mdi management")&&(lower.contains("failed")||lower.contains("mismatch")))return "mdi_management_bootstrap_failed";
+        if(lower.contains("mdi vehicle vin read failed"))return "mdi_vin_read_failed";
+        if(lower.contains("mdi firmware process failed"))return "mdi_firmware_exit";
+        if(lower.contains("mdi transport timed out"))return "mdi_transport_timeout";
+        if(lower.contains("mdi usb configuration")||lower.contains("unsupported mdi usb"))return "mdi_usb_config_failed";
+        if(lower.contains("mdi control interface unavailable")||lower.contains("mdi data interface unavailable"))return "mdi_interface_claim_failed";
+        if(lower.contains("mdi rndis"))return "mdi_rndis_failed";
+        if(lower.contains("mdi transport or startup failed"))return "mdi_transport_error";
+        if(lower.contains("nano serial device disconnected"))return "nano_serial_disconnected";
+        if(lower.contains("unexpected 1-byte")||lower.contains("nano adapter status"))return "nano_rx_status_frame";
+        if(lower.contains("unverified nano rx flags or extended identifier"))return "nano_rx_unverified";
+        if(lower.contains("command guard blocked before usb"))return "command_policy_rejected";
+        if(lower.contains("non-zero rx flag"))return "nano_rx_flags_error";
+        if(lower.contains("29-bit")||lower.contains("29 bits")||lower.contains("extended can id"))return "nano_extended_can_id";
+        if(lower.contains("nano")&&(lower.contains("session budget")||lower.contains("1,000,000")))return "nano_session_budget";
+        if(lower.contains("native adapter stopped"))return "nano_native_stopped";
         if(text.contains("Unvalidated Chipsoft firmware version"))return "adapter_firmware_not_validated";
         if(text.contains("App not in Chipsoft native mode"))return "native_mode_mismatch";
         if(text.contains("Unverified Chipsoft CDC layout"))return "usb_layout_not_validated";

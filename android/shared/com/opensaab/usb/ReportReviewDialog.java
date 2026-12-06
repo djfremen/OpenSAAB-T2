@@ -40,6 +40,7 @@ public final class ReportReviewDialog extends DialogFragment {
     }
     private void refresh(){if(notice==null)return;notice.setText(model.notice);
         boolean sent=!model.receipt.isEmpty();consent.setVisibility(sent?View.GONE:View.VISIBLE);consent.setChecked(model.consent);consent.setEnabled(!model.busy);
+        send.setText(model.busy?"Sending…":model.uploadAttempted?"Retry upload":"Send to OpenSAAB");
         send.setEnabled(model.canSend());send.setVisibility(sent?View.GONE:View.VISIBLE);options.setEnabled(!model.busy);keep.setEnabled(!model.busy);setCancelable(!model.busy);
     }
     @Override public void onStart(){super.onStart();android.graphics.Rect area=new android.graphics.Rect();requireActivity().getWindow().getDecorView().getWindowVisibleDisplayFrame(area);

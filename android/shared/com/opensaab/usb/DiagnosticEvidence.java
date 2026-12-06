@@ -6,11 +6,16 @@ import org.json.*;
 /** Evidence schema 2: fixed labels, generated IDs and bounded numbers only. */
 public final class DiagnosticEvidence {
   static final String[] FILES={"report.json","crash.json","session-end.json","host-performance.json","connection-evidence.json","cleanup-evidence.json","result.json","host-release.json"};
+  static File outputDirectory(File dir){
+    try{File child=new File(dir,"native");if(OfflineSessionEvidence.id(dir).startsWith("mdi-")&&child.isDirectory()&&child.getCanonicalFile().getParentFile().equals(dir.getCanonicalFile()))return child;}catch(IOException ignored){}
+    return dir;
+  }
+  static File artifact(File dir,String name){File root=new File(dir,name);return root.exists()?root:new File(outputDirectory(dir),name);}
   static String state(File dir,String name){
-    try {File f=new File(dir,name);if(!f.exists())return "missing";if(!f.isFile()||!f.getCanonicalFile().getParentFile().equals(dir.getCanonicalFile()))return "unreadable";if(f.length()>1048576)return "oversize";FirmwareStore.json(f);return "available";}
+    try {File f=artifact(dir,name);if(!f.exists())return "missing";if(!f.isFile()||!f.getCanonicalFile().getParentFile().equals(f.getParentFile().getCanonicalFile()))return "unreadable";if(f.length()>1048576)return "oversize";FirmwareStore.json(f);return "available";}
     catch(Exception e){return "invalid";}
   }
-  static JSONObject read(File dir,String name){try{if(state(dir,name).equals("available"))return FirmwareStore.json(new File(dir,name));}catch(Exception ignored){}return new JSONObject();}
+  static JSONObject read(File dir,String name){try{if(state(dir,name).equals("available"))return FirmwareStore.json(artifact(dir,name));}catch(Exception ignored){}return new JSONObject();}
   static void label(JSONObject r,JSONObject o,String k,String... allowed)throws JSONException {String s=r.optString(k);if(Arrays.asList(allowed).contains(s))o.put(k,s);}
   static void integer(JSONObject r,JSONObject o,String k)throws JSONException {Object v=r.opt(k);if((v instanceof Integer||v instanceof Long)&&((Number)v).longValue()>=Integer.MIN_VALUE&&((Number)v).longValue()<=Integer.MAX_VALUE)o.put(k,v);}
   static String adapter(File dir,String fallback){return read(dir,"host-release.json").optString("adapter").equals("mxplus")?"obdlink":fallback;}

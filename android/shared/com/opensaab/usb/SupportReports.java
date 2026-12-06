@@ -61,6 +61,14 @@ public final class SupportReports {
         if(text.startsWith(prompt))text=text.substring(prompt.length()).trim();
         return !text.isEmpty();
     }
+    static JSONArray sessionEvents(File root,File output)throws JSONException {
+        if(root.equals(output))return SessionDiagnostics.read(root);
+        List<JSONObject> events=new ArrayList<>();
+        for(File dir:new File[]{root,output}){JSONArray a=SessionDiagnostics.read(dir);for(int i=0;i<a.length();i++)events.add(a.getJSONObject(i));}
+        events.sort((a,b)->java.time.Instant.parse(a.optString("utc")).compareTo(java.time.Instant.parse(b.optString("utc"))));
+        JSONArray joined=new JSONArray();for(JSONObject event:events)joined.put(event);
+        return SessionDiagnostics.sanitize(joined);
+    }
     public static JSONObject collect(Context c,String description)throws Exception{return collect(c,description,notesProvided(description));}
     public static JSONObject collect(Context c,String description,boolean notes)throws Exception{
         JSONObject report=new JSONObject().put("format",1).put("created_utc",java.time.Instant.now().toString()).put("description",description.length()>2000?description.substring(0,2000):description);
@@ -76,16 +84,18 @@ public final class SupportReports {
             if(Arrays.asList("ui_unresponsive","emulator_heartbeat_missing","input_without_display_response","unexpected_emulator_exit","vehicle_network_failure").contains(reason)){
                 safe.put("reason",reason).put("utc",java.time.Instant.parse(raw.getString("utc")).toString());
                 for(String key:new String[]{"elapsed_ms","heartbeat_age_ms","input_wait_ms","ui_delay_ms","orientation_start","orientation_end","pause_count","resume_count"})if(raw.opt(key) instanceof Number)safe.put(key,raw.getLong(key));
-                String sessionId=raw.optString("session_id");if(sessionId.matches("(?:chipsoft|native|offline)-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"))safe.put("session_id",sessionId);
+                String sessionId=raw.optString("session_id");if(sessionId.matches("(?:chipsoft|native|offline|mdi|mongoose)-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"))safe.put("session_id",sessionId);
                 report.put("emulator_health",safe);
             }
         }catch(Exception ignored){}
         report.put("privacy","Raw logs, CAN payloads, VIN, SSA, security responses, credentials, firmware and screenshots are excluded. Description is user-provided. Event counts and fixed failure categories cover bounded log tails only.");
         JSONArray runs=new JSONArray();File files=c.getFilesDir();
         for(File dir:sessions(files)){
+            File output=DiagnosticEvidence.outputDirectory(dir);
             JSONObject session=new JSONObject().put("adapter",DiagnosticEvidence.adapter(dir,dir.getName().startsWith("chipsoft-")?"chipsoft":dir.getName().startsWith("native-")?"nano":dir.getName().startsWith("mdi-")?"mdi":dir.getName().startsWith("mongoose-")?"mongoose":dir.getParentFile().getName().equals("mdi-sessions")?"mdi":"offline")).put("modified_utc",java.time.Instant.ofEpochMilli(dir.lastModified()).toString());JSONArray logs=new JSONArray();
-            for(String name:new String[]{"usb.log","native-process.log","rust.log","tech2.log","console.log"}){File f=new File(dir,name);if(f.isFile()&&f.getCanonicalFile().getParentFile().equals(dir.getCanonicalFile()))try{logs.put(logSummary(f));}catch(IOException e){logs.put(new JSONObject().put("source",name).put("unavailable",true));}}
-            File outcome=new File(dir,"report.json");
+            for(File logDir:output.equals(dir)?new File[]{dir}:new File[]{dir,output})
+            for(String name:new String[]{"usb.log","native-process.log","native-process-private.log","rust.log","tech2.log","console.log"}){File f=new File(logDir,name);if(f.isFile()&&f.getCanonicalFile().getParentFile().equals(logDir.getCanonicalFile()))try{logs.put(logSummary(f));}catch(IOException e){logs.put(new JSONObject().put("source",name).put("unavailable",true));}}
+            File outcome=DiagnosticEvidence.artifact(dir,"report.json");
             if(outcome.isFile()&&outcome.length()<1048576)try{
                 JSONObject raw=FirmwareStore.json(outcome),safe=new JSONObject();
                 for(String key:new String[]{"exit_code","instructions","pc","host_cancelled_operations"})
@@ -96,12 +106,17 @@ public final class SupportReports {
                 session.put("emulation_evidence",raw.optJSONObject("emulation_evidence")==null?new JSONObject().put("unavailable",true):OfflineSessionEvidence.nativeEvidence(raw.getJSONObject("emulation_evidence")));
             }catch(Exception unavailable){}
             if(!OfflineSessionEvidence.id(dir).isEmpty())session.put("session_id",OfflineSessionEvidence.id(dir));
-            OfflineSessionEvidence.collect(dir,session);
-            session.put("diagnostic_events",SessionDiagnostics.read(dir));
-            try{File info=new File(dir,"adapter-identity.json");if(info.length()<=512){String version=FirmwareStore.json(info).optString("firmware_version");if(version.matches("[0-9]{1,3}(?:\\.[0-9]{1,3}){1,3}(?:[-+][A-Za-z0-9._-]{1,20})?"))session.put("firmware_version",version);}}catch(Exception ignored){}
+            OfflineSessionEvidence.collect(output,session);
+            session.put("diagnostic_events",sessionEvents(dir,output));
+            try{File info=DiagnosticEvidence.artifact(dir,"adapter-identity.json");if(info.length()<=512){String version=FirmwareStore.json(info).optString("firmware_version");if(version.matches("[0-9]{1,3}(?:\\.[0-9]{1,3}){1,3}(?:[-+][A-Za-z0-9._-]{1,20})?"))session.put("firmware_version",version);}}catch(Exception ignored){}
             try{String version=DiagnosticEvidence.read(dir,"crash-diagnostics.json").optString("firmware_version");if(version.matches("[0-9]{1,3}(?:\\.[0-9]{1,3}){1,3}(?:[-+][A-Za-z0-9._-]{1,20})?"))session.put("firmware_version",version);}catch(Exception ignored){}
             session.put("diagnostic_evidence",DiagnosticEvidence.collect(dir,session.optString("adapter","unknown")));
-            session.put("native_performance",PerformanceReport.session(dir));
+            session.put("native_performance",PerformanceReport.session(output));
+            if(OfflineSessionEvidence.id(dir).startsWith("mdi-"))try{
+                File mdi=new File(dir,"mdi-outcome.json");if(mdi.length()<=4096&&mdi.getCanonicalFile().getParentFile().equals(dir.getCanonicalFile())){
+                    JSONObject safe=MdiOutcomeEvidence.safe(FirmwareStore.json(mdi));if(safe!=null)session.put("mdi_outcome",safe);
+                }
+            }catch(Exception ignored){}
             session.put("logs",logs);runs.put(session);
         }
         report.put("recent_sessions",runs);

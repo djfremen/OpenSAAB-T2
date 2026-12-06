@@ -19,10 +19,11 @@ public final class SessionEndInstrumentedTest extends Instrumentation {
     public void onStart(){Bundle result=new Bundle();int code=-1;
         try{
             active=startActivitySync(new Intent().setClassName(getTargetContext(),"com.opensaab.tech2.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            runOnMainSync(()->{android.view.View proceed=active.getWindow().getDecorView().findViewWithTag("preview-continue");if(proceed!=null)proceed.performClick();});waitForIdleSync();
             Object lcd=field(active,"lcd").get(active);Field frame=field(lcd,"frame");
             field(active,"compactSecurity").set(active,"Security: PRE-AUTH · synthetic saved data");
             for(String reason:new String[]{"Offline menus stopped","Offline session ended","Emulation stopped unexpectedly (exit 7)","Cannot run firmware: synthetic startup failure","Stopped in background"}){
-                runOnMainSync(()->{try{field(active,"running").setBoolean(active,true);frame.set(lcd,Bitmap.createBitmap(320,240,Bitmap.Config.ARGB_8888));call(active,"finishSession",new Class[]{String.class},reason);}catch(Exception e){throw new RuntimeException(e);}});
+                runOnMainSync(()->{try{field(active,"running").setBoolean(active,true);frame.set(lcd,Bitmap.createBitmap(320,240,Bitmap.Config.ARGB_8888));call(active,"finishSession",new Class[]{String.class,boolean.class},reason,true);}catch(Exception e){throw new RuntimeException(e);}});
                 check(frame.get(lcd)==null&&!field(active,"running").getBoolean(active),"End left live display: "+reason);
                 check(((android.widget.TextView)field(active,"status").get(active)).getText().toString().equals(reason),"End reason lost");
                 Object workspace=field(active,"workspace").get(active);android.widget.TextView summary=(android.widget.TextView)field(workspace,"summary").get(workspace);

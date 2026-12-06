@@ -36,7 +36,7 @@ public final class EmulatorHealthMonitor implements AutoCloseable,Application.Ac
     private synchronized void tick(){
         if(closed||directory==null||!foreground)return;
         long now=SystemClock.uptimeMillis();
-        File beat=new File(directory,"emulator-heartbeat");long changed=beat.lastModified();
+        File beat=new File(DiagnosticEvidence.outputDirectory(directory),"emulator-heartbeat");long changed=beat.lastModified();
         if(changed!=0&&changed!=stamp){stamp=changed;state.heartbeat(now);}
         String reason=state.reason(now);if(reason!=null)incident(reason);
         if(!uiPending){uiPending=true;ui.post(()->{synchronized(this){uiPending=false;state.ui(SystemClock.uptimeMillis());}});}

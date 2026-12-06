@@ -15,6 +15,7 @@ public final class OfflineSessionEvidence {
     private String stopIntent="none";
     public static String id(File dir){
         if(dir==null)return "";String name=dir.getName();
+        if(name.equals("native")&&dir.getParentFile()!=null&&dir.getParentFile().getParentFile()!=null&&dir.getParentFile().getParentFile().getName().equals("mdi-sessions"))return id(dir.getParentFile());
         if(name.matches("(?:chipsoft|native|offline|mdi|mongoose)-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"))return name;
         if(name.matches("[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"))return (dir.getParentFile()!=null&&dir.getParentFile().getName().equals("mdi-sessions")?"mdi-":"offline-")+name;
         return "";

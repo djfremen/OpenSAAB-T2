@@ -186,6 +186,7 @@ public class NanoProbeActivity extends Activity {
                 if(frame==null){nativeLcd.setImageDrawable(null);return;}
                 if(!running.get() || cancelled || nativeStop.pending())return;
                 if(health!=null)health.frame();nativeLcd.setImageBitmap(frame);
+                ConnectionAttempt current=connectionAttempt;if(current!=null)current.stage(ConnectionAttempt.Stage.SESSION);
                 if(controls!=null)controls.showFirstUseGuide();
             });
             lcdHandler.postDelayed(new Runnable(){public void run(){updateNativeLcd();if(!isFinishing())lcdHandler.postDelayed(this,1000);}},1000);
@@ -483,7 +484,8 @@ public class NanoProbeActivity extends Activity {
                     if(stopping)permitted=stopCleanup;
                     permitted |= !stopping && dlcVoltage && !nativeFirmware() && wire.equals("BB800086001016BB");
                     if((++txCount>(nativeFirmware()?5000:receiveTest?45:channelTest?9:initHandshake?7:rebootNano?3:dlcVoltage?3:2) && !fullNativeActive()) || !permitted)throw new IOException("Diagnostic-TX exclusion gate rejected command");
-                    if(wire.equals("BB80008C000CBB"))progress.stage(ConnectionAttempt.Stage.IDENTIFICATION);
+                    if(nativeTx)progress.stage(ConnectionAttempt.Stage.SESSION);
+                    else if(wire.equals("BB80008C000CBB"))progress.stage(ConnectionAttempt.Stage.IDENTIFICATION);
                     else if(wire.startsWith("BB800040"))progress.stage(ConnectionAttempt.Stage.CHANNEL_OPEN);
                     else if(vinRequest)progress.stage(ConnectionAttempt.Stage.VIN_REQUEST);
                     int n=connection.bulkTransfer(tx,bytes,bytes.length,500);

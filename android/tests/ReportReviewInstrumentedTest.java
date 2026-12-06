@@ -107,10 +107,16 @@ public final class ReportReviewInstrumentedTest extends Instrumentation {
             uploadField.set(restored,(ReportReviewModel.Uploader)body->{buttonUploads[0]++;return fake;});
             SupportReportActivity sentHost=current.get();
             runOnMainSync(()->{try{field(dialog(),"send",Button.class).performClick();}catch(Exception e){throw new AssertionError(e);}});
-            await(()->sentHost.isFinishing(),"Successful Send did not dismiss report screen");
+            await(()->restored.deliveryCompleted&&!restored.busy,"Successful Send did not confirm receipt");
+            check(!sentHost.isFinishing(),"Receipt screen vanished before acknowledgement");
+            check(field(sentHost,"receiptText",TextView.class).getText().toString().contains(fake),"Receipt ID not visible");
+            runOnMainSync(()->sentHost.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
+            await(()->current.get()!=sentHost&&!current.get().isDestroyed(),"Confirmed receipt did not survive rotation");
+            check(model()==restored&&field(current.get(),"receiptText",TextView.class).getText().toString().contains(fake),"Rotation lost confirmed receipt");
+            runOnMainSync(()->current.get().finish());
             check(buttonUploads[0]==2&&ReportArtifacts.receipt(app,restored.artifact).equals(fake),"Unexpected retry or lost delivery receipt");
             startActivitySync(new Intent(app,SupportReportActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            await(()->current.get()!=sentHost,"Report reopen failed");
+            await(()->current.get()!=sentHost&&!current.get().isFinishing(),"Report reopen failed");
             check(!model().reviewOpen&&!model().canSend()&&model().receipt.equals(fake),"Reopen offered duplicate send");
             runOnMainSync(()->model().prepare("Synthetic subsequent incident"));
             await(()->!model().busy&&model().reviewOpen,"Subsequent report missing");
@@ -122,6 +128,7 @@ public final class ReportReviewInstrumentedTest extends Instrumentation {
             await(()->!failed[0].busy,"Failed reply test stalled");
             check(failed[0].receipt.isEmpty()&&!failed[0].notice.contains("Already sent")&&failed[0].reviewOpen&&failed[0].canSend(),"Failed reply fabricated delivery or lost explicit retry");
             check(attempts[0]==1&&Arrays.equals(captured[0],later.artifact.bytes()),"Body changed or automatic retry");
+            check(failed[0].notice.startsWith("Receipt unconfirmed"),"Lost response reported as unsent");
             runOnMainSync(()->{success[0]=new ReportReviewModel(app,body->{check(Arrays.equals(body,later.artifact.bytes()),"Success body changed");return fake;});
                 success[0].initialize(later.artifact.id,later.artifact.hash,true);success[0].confirm(true);success[0].send();});
             await(()->!success[0].busy,"Confirmed reply test stalled");
@@ -137,7 +144,7 @@ public final class ReportReviewInstrumentedTest extends Instrumentation {
             for(int n=0;n<9;n++)SupportReports.saveText(app,"{\"description\":\"Synthetic pruning "+n+"\"}");
             check(!file.exists()&&!new File(root,"uploaded/"+a.id+".json").exists(),"Pruned receipt survived");
             for(String id:new String[]{"../card.bin","android_support_bad.zip"})try{ReportArtifacts.read(app,id,null);throw new AssertionError("Unsafe identity accepted");}catch(IOException expected){}
-            result.putString("stream","PASS: actual Send success dismisses Activity and review with durable receipt; failure stays open and retry remains explicit; cold reopen avoids duplicate send; exact UTF-8 JSON, repacked ZIP receipt, altered-file rejection, real portrait/landscape DialogFragment restoration with same ViewModel consent, cold-model consent reset, dismissal/reopen reset, sent cold restore/hidden controls, new incident reset, retention marker pruning, path validation. Synthetic receipts only; no network or adapter.\n");
+            result.putString("stream","PASS: actual Send success keeps a persistent receipt through rotation and closes review with durable receipt; failure stays open and retry remains explicit; cold reopen avoids duplicate send; exact UTF-8 JSON, repacked ZIP receipt, altered-file rejection, real portrait/landscape DialogFragment restoration with same ViewModel consent, cold-model consent reset, dismissal/reopen reset, sent cold restore/hidden controls, new incident reset, retention marker pruning, path validation. Synthetic receipts only; no network or adapter.\n");
         }catch(Throwable e){code=0;result.putString("stream","FAIL: "+e+"\n");}
         finally{if(app!=null&&callbacks!=null)app.unregisterActivityLifecycleCallbacks(callbacks);SupportReportActivity a=current.get();if(a!=null)runOnMainSync(a::finish);finish(code,result);}
     }

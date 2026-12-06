@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "application_version": "0.1.1-preview.40",
-  "version_code": 101040,
+  "application_version": "0.1.1-preview.41",
+  "version_code": 101041,
   "architecture": "arm64-v8a",
-  "release_date": "2026-10-22",
+  "release_date": "2026-12-06",
   "retained_package": {
     "application_version": "0.1.1-preview.30",
     "sha256": "e071961ae734184d13e4d80f0113759fe5d08265575751f601408f40ce676a9d"
@@ -25,6 +25,9 @@
   "capabilities": [
     "Normal MX+, MDI, Chipsoft and Nano connections use existing Full native bindings; no Read-only/Full chooser or inherited READ preference",
     "Original confirmations, ECU security authorization, cancellation, electrical-route validation and cleanup retained",
-    "Exact rebuilt engines, MDI carrier and shared connection worker; hash-pinned unchanged Nano/Chipsoft probes; physical qualification pending"
+    "Exact rebuilt engines, MDI carrier and shared connection worker; hash-pinned unchanged Nano/Chipsoft probes; physical qualification pending",
+    "MDI startup stage and native child outcome preserved separately; root/native session evidence collected with fixed labels only",
+    "Persistent reviewed-upload receipt; definite rejection separated from receipt-unconfirmed delivery; explicit retry only",
+    "Generation-based Chipsoft coverage and non-enabling Tactrix/FTDI hints; Nano session-stage reporting; hardware verification pending"
   ]
 }

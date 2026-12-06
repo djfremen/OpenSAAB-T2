@@ -13,6 +13,7 @@ p.add_argument('--lifecycle',action='store_true',help='Add real report-screen ro
 p.add_argument('--crash-details-only',action='store_true')
 p.add_argument('--evidence-only',action='store_true')
 p.add_argument('--review-only',action='store_true')
+p.add_argument('--advisories',action='store_true',help='MDI evidence and persistent report-receipt regressions; no hardware/network')
 p.add_argument('--security-only',action='store_true')
 p.add_argument('--nano-reboot',action='store_true')
 p.add_argument('--guided-context',action='store_true')
@@ -43,6 +44,7 @@ suites.extend(['ReportReviewInstrumentedTest','NativeLcdPumpInstrumentedTest','S
 if a.crash_details_only:suites=['CrashDetailsInstrumentedTest']
 if a.evidence_only:suites=['DiagnosticEvidenceInstrumentedTest']
 if a.review_only:suites=['ReportReviewInstrumentedTest']
+if a.advisories:suites=['MdiReportInstrumentedTest','ReportReviewInstrumentedTest','DiagnosticEvidenceInstrumentedTest','SessionEndInstrumentedTest']
 if a.security_only or a.nano_reboot or a.guided_context:suites=['SecurityAccessInstrumentedTest','SecuritySessionInstrumentedTest','SecurityCollectionInstrumentedTest']
 if a.nano_reboot:suites.append('NanoRebootInstrumentedTest')
 if a.guided_context:suites.append('SecurityGuidedContextInstrumentedTest')

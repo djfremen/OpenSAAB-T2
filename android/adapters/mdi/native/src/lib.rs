@@ -2,6 +2,7 @@
 //! Android MDI module: USB carrier and packaged firmware bridge. Protocol stays in openmdi.
 mod async_input;
 mod discovery;
+mod outcome;
 mod usb_configuration;
 use serde_json::{json, Value};
 use smoltcp::{
@@ -512,6 +513,7 @@ fn run(
     firmware: &Path,
     authority: &str,
     capture: bool,
+    launched: Arc<AtomicBool>,
 ) -> Result<Value, String> {
     if !(0..=6).contains(&mode) {
         return Err("Explicit mode required".into());
@@ -651,6 +653,7 @@ fn run(
                 "USB_descriptor_serial_used":false,"vehicle_requests":0,"management_requests":0,
                 "management_bootstrap":"built_in_classic_mdi_2.5.33.154","imported_profile_used":false}),
             )?;
+            phase(&worker_dir, "firmware_setup", "Checking original firmware")?;
             if let Err(error) = validate_firmware(&executable, &firmware) {
                 return Ok(
                     json!({"success":false,"setup_needed":"firmware","error":error,"adapter_identity_retrieved":true,"vehicle_requests":0,"management_requests":0}),
@@ -705,6 +708,7 @@ fn run(
                         &firmware,
                         &authority,
                         &worker_aborted,
+                        &launched,
                     )?;
                     Ok(
                         json!({"success":native["session_end_ok"]==true,"native_firmware":native,"management":management,"vin":attempt.report,"security_grant":false,"spa_add_confirmed":false}),
@@ -1006,6 +1010,7 @@ fn run_firmware(
     firmware: &Path,
     authority: &str,
     aborted: &AtomicBool,
+    launched: &AtomicBool,
 ) -> Result<Value, String> {
     use std::process::{Command, Stdio};
     let output = directory.join("native");
@@ -1035,6 +1040,7 @@ fn run_firmware(
         .stderr(Stdio::from(err))
         .spawn()
         .map_err(|e| format!("Original firmware launch: {e}"))?;
+    launched.store(true, Ordering::Release);
     let start = WallInstant::now();
     let mut stopped = None;
     let mut forced = false;
@@ -1123,6 +1129,7 @@ pub extern "system" fn Java_com_opensaab_usb_MdiNative_nativeRun(
         Ok(s) => String::from(s),
         Err(_) => return 2,
     };
+    let launched = Arc::new(AtomicBool::new(false));
     let result = std::panic::catch_unwind(|| {
         run(
             fd,
@@ -1132,13 +1139,36 @@ pub extern "system" fn Java_com_opensaab_usb_MdiNative_nativeRun(
             &firmware,
             &authority,
             capture != 0,
+            launched.clone(),
         )
     })
     .unwrap_or_else(|_| Err("Native probe panic".into()));
-    let report = match result {
+    let mut report = match result {
         Ok(r) => r,
         Err(e) => json!({"success":false,"error":e}),
     };
+    let phase: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("session-state.json")).unwrap_or_default())
+            .unwrap_or(Value::Null);
+    let identity: Value = serde_json::from_slice(
+        &std::fs::read(dir.join("identity-private.json")).unwrap_or_default(),
+    )
+    .unwrap_or(Value::Null);
+    let safe = outcome::summary(
+        &report,
+        phase["state"].as_str().unwrap_or(""),
+        launched.load(Ordering::Acquire),
+        identity["elapsed_ms"].as_u64(),
+    );
+    if !report["workflow"].is_object() {
+        report["workflow"] = json!({});
+    }
+    for key in ["stage", "failure_category", "native_launched"] {
+        report["workflow"][key] = safe[key].clone();
+    }
+    if save(&dir.join("mdi-outcome.json"), &safe).is_err() {
+        return 2;
+    }
     let code = if report["success"] == true { 0 } else { 1 };
     if save(&dir.join("result-private.json"), &report).is_err() {
         return 2;
@@ -1307,7 +1337,17 @@ mod module_tests {
     fn unsupported_modes_and_authorities_rejected_before_usb_or_files() {
         let missing = Path::new("/unprovisioned-mdimodule-test");
         for (mode, authority) in [(0, "full"), (6, "read")] {
-            let error = run(-1, mode, missing, missing, missing, authority, false).unwrap_err();
+            let error = run(
+                -1,
+                mode,
+                missing,
+                missing,
+                missing,
+                authority,
+                false,
+                Arc::new(AtomicBool::new(false)),
+            )
+            .unwrap_err();
             assert!(error.contains("configuration"));
         }
     }

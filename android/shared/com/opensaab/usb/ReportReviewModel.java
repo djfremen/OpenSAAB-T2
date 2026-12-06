@@ -12,7 +12,7 @@ import org.json.JSONObject;
 /** Host-scoped rotation state. Affirmative consent is NEVER written to saved state. */
 public final class ReportReviewModel extends AndroidViewModel {
     public ReportArtifacts.Artifact artifact;
-    public boolean consent,reviewOpen,busy,deliveryCompleted;
+    public boolean consent,reviewOpen,busy,deliveryCompleted,uploadAttempted;
     public String receipt="",notice="";
     public final MutableLiveData<Integer> changes=new MutableLiveData<>(0);
     private boolean initialized,cleared;
@@ -43,7 +43,7 @@ public final class ReportReviewModel extends AndroidViewModel {
     private void remember(){if(artifact!=null)try{ReportArtifacts.remember(getApplication(),artifact,reviewOpen);}catch(Exception failed){notice="Could not save review restoration state. Your report file is still kept locally.";}}
     public void prepare(String description){prepare(description,SupportReports.notesProvided(description));}
     public void prepare(String description,boolean notes){
-        if(busy)return;final ReportArtifacts.Artifact prior=artifact;final String priorReceipt=receipt;busy=true;deliveryCompleted=false;artifact=null;consent=false;receipt="";reviewOpen=false;notice="Preparing report…";changed();
+        if(busy)return;final ReportArtifacts.Artifact prior=artifact;final String priorReceipt=receipt;busy=true;deliveryCompleted=false;uploadAttempted=false;artifact=null;consent=false;receipt="";reviewOpen=false;notice="Preparing report…";changed();
         worker.execute(()->{
             ReportArtifacts.Artifact next=null;String error=null;
             try{JSONObject report=SupportReports.collect(getApplication(),description,notes);String json=report.toString(2);
@@ -57,7 +57,7 @@ public final class ReportReviewModel extends AndroidViewModel {
     }
     public void send(){
         if(!canSend())return;
-        final ReportArtifacts.Artifact frozen=artifact;busy=true;notice="Sending to OpenSAAB… Your local copy will be kept.";changed();
+        final ReportArtifacts.Artifact frozen=artifact;busy=true;uploadAttempted=true;notice="Sending to OpenSAAB… Your local copy will be kept.";changed();
         worker.execute(()->{
             String number=null,problem=null;boolean recorded=false,validated=false;
             try{
@@ -67,9 +67,9 @@ public final class ReportReviewModel extends AndroidViewModel {
                     number=existing.isEmpty()?uploader.send(frozen.bytes()):existing;
                     try{ReportArtifacts.recordReceipt(getApplication(),frozen,number);recorded=true;}catch(Exception failed){}
                 }
-            }catch(java.net.UnknownHostException|java.net.SocketTimeoutException e){problem="Could not confirm upload. Check your connection and retry explicitly. The same report is kept locally.";}
-            catch(java.io.IOException e){problem=e.getMessage();}
-            catch(Exception e){problem="Could not confirm upload. Your local report is kept; retry explicitly.";}
+            }catch(SupportUpload.UploadFailure e){problem=(e.receiptUnconfirmed?"Receipt unconfirmed. ":"Upload failed — report not accepted. ")+e.getMessage();}
+            catch(java.net.UnknownHostException|java.net.ConnectException e){problem="Upload failed — could not connect. The report is kept locally; retry explicitly or export it.";}
+            catch(Exception e){problem=validated?"Receipt unconfirmed. The server may have received the report. Keep the same local copy; retry only by explicit choice.":"The reviewed report is missing or changed. Prepare a new report; nothing was uploaded.";}
             final String received=number,error=problem;final boolean persisted=recorded,invalidArtifact=!validated;
             ui.post(()->{if(cleared)return;busy=false;
                 if(received!=null){receipt=received;consent=false;if(persisted){reviewOpen=false;deliveryCompleted=true;remember();}notice="Already sent. Receipt: "+receipt+(persisted?"":"\nCould not save the local delivery record. Keep this receipt; reopening may offer the report again.");}

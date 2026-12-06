@@ -15,8 +15,13 @@ public final class SupportReportActivity extends androidx.fragment.app.FragmentA
     private File pendingExport;
     private ReportReviewModel review;
     private Button restoreReview;private TextView reportNotice;
+    private LinearLayout receiptPanel;private TextView receiptText;
     public void onCreate(Bundle b){super.onCreate(b);review=new androidx.lifecycle.ViewModelProvider(this).get(ReportReviewModel.class);review.initialize(b==null?null:b.getString("review_id"),b==null?null:b.getString("review_hash"),b!=null&&b.getBoolean("review_open",false));if(b!=null){String name=b.getString("export_report");if(name!=null && name.matches("android_support_[a-f0-9-]+\\.zip"))pendingExport=new File(new File(getFilesDir(),"support-reports"),name);}ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(24,24,24,24);scroll.addView(root);root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(24,i.getSystemWindowInsetTop()+24,24,i.getSystemWindowInsetBottom()+24);return i;});
         TextView title=new TextView(this);title.setText("Report a problem");title.setTextSize(24);root.addView(title);
+        receiptPanel=new LinearLayout(this);receiptPanel.setOrientation(LinearLayout.VERTICAL);root.addView(receiptPanel);
+        receiptText=new TextView(this);receiptText.setTextIsSelectable(true);receiptText.setTextSize(20);receiptPanel.addView(receiptText);
+        Button copyReceipt=new Button(this);copyReceipt.setText("Copy receipt");copyReceipt.setOnClickListener(v->((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("OpenSAAB report receipt",review.receipt)));receiptPanel.addView(copyReceipt);
+        Button done=new Button(this);done.setText("Done");done.setOnClickListener(v->finish());receiptPanel.addView(done);receiptPanel.setVisibility(android.view.View.GONE);
         TextView info=new TextView(this);info.setText("Tell us what happened and what you expected. We’ll prepare app/device details, connection stages and failure reasons, recent adapter event counts, memory/storage information, bounded execution addresses, evidence availability and separate process/USB cleanup results. New firmware sessions also record a small set of CPU, memory and display-file timing samples to help investigate slowness. Review the report, then send it privately to OpenSAAB over the internet. No account or email app is needed. Reports are stored in our Cloudflare storage and available to the project administrator, not posted to GitHub. Reports stay until an administrator deletes them. Your description is included; remove anything private you do not want to send. You can also copy or save a report without sending it.\n\nRaw traffic, VIN, security data and screenshots are excluded. Please avoid entering private codes in your description.\n\nThis does not upload anything automatically.");root.addView(info);
         try { JSONObject receipt=new JSONObject(new String(java.nio.file.Files.readAllBytes(new File(getFilesDir(),"last-support-upload.json").toPath()),java.nio.charset.StandardCharsets.UTF_8));
             String number=receipt.optString("report_id","");if(number.matches("OS-[a-f0-9]{24}")){TextView previous=new TextView(this);previous.setText("Last sent report: "+number);previous.setTextIsSelectable(true);root.addView(previous);}
@@ -27,7 +32,7 @@ public final class SupportReportActivity extends androidx.fragment.app.FragmentA
         contact=new EditText(this);contact.setHint("Optional email or forum handle for follow-up");contact.setSingleLine(true);contact.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(160)});root.addView(contact);
         allowContact=new CheckBox(this);allowContact.setText("Include my contact detail privately and allow OpenSAAB to contact me about this report");root.addView(allowContact);
         if(b!=null){description.setText(b.getString("report_description",""));contact.setText(b.getString("report_contact",""));allowContact.setChecked(b.getBoolean("report_allow_contact",false));testContext.setSelection(Math.max(0,Math.min(3,b.getInt("report_context",0))));}
-        prepare=new Button(this);prepare.setText("Prepare report");prepare.setOnClickListener(v->prepare());root.addView(prepare);restoreReview=new Button(this);restoreReview.setText("Review saved report");restoreReview.setOnClickListener(v->review.openReview());root.addView(restoreReview);reportNotice=new TextView(this);reportNotice.setTextIsSelectable(true);root.addView(reportNotice);Button back=new Button(this);back.setText("Back");back.setOnClickListener(v->finish());root.addView(back);setContentView(scroll);review.changes.observe(this,ignored->renderReportState());
+        prepare=new Button(this);prepare.setText("Prepare report");prepare.setOnClickListener(v->prepare());root.addView(prepare);restoreReview=new Button(this);restoreReview.setText("Review saved report");restoreReview.setOnClickListener(v->review.openReview());root.addView(restoreReview);reportNotice=new TextView(this);reportNotice.setTextIsSelectable(true);root.addView(reportNotice);Button back=new Button(this);back.setText("Back");back.setOnClickListener(v->finish());root.addView(back);setContentView(scroll);review.changes.observe(this,ignored->renderReportState());if(b==null&&getIntent().getBooleanExtra("health_report",false))prepare.post(()->scroll.smoothScrollTo(0,prepare.getTop()));
     }
     static String reportDescription(String description,int context,String contact,boolean consent){
         String[] labels={"Not specified","In a vehicle","On a bench","Without an adapter"};
@@ -47,7 +52,8 @@ public final class SupportReportActivity extends androidx.fragment.app.FragmentA
     }
     private void renderReportState(){
         if(prepare==null||isFinishing()||isDestroyed())return;
-        if(review.deliveryCompleted){Toast.makeText(this,"Report sent. Receipt: "+review.receipt,Toast.LENGTH_LONG).show();finish();return;}
+        receiptPanel.setVisibility(review.receipt.isEmpty()?android.view.View.GONE:android.view.View.VISIBLE);
+        receiptText.setText("Report received by OpenSAAB\nReceipt: "+review.receipt);
         prepare.setEnabled(!review.busy);restoreReview.setEnabled(review.artifact!=null&&!review.busy);reportNotice.setText(review.notice);
         if(getSupportFragmentManager().isStateSaved())return;
         androidx.fragment.app.Fragment current=getSupportFragmentManager().findFragmentByTag(ReportReviewDialog.TAG);

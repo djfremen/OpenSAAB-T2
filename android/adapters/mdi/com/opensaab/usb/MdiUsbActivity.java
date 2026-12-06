@@ -170,7 +170,7 @@ public final class MdiUsbActivity extends Activity {
     private void execute(UsbDevice device){
         UsbDeviceConnection connection=null;UsbInterface control=null,data=null;boolean cc=false,dc=false;
         MdiUsbConfiguration.Trace configuration=new MdiUsbConfiguration.Trace();
-        FirmwareGate.Lease lease=null;boolean transportClean=false,usbClean=true,workflowSucceeded=false,executionFailed=false,forcedNative=false;Integer carrierResult=null,nativeExit=null;String end="MDI connection failed",setup="";
+        FirmwareGate.Lease lease=null;boolean transportClean=false,usbClean=true,workflowSucceeded=false,executionFailed=false,forcedNative=false,nativeLaunched=false;Integer carrierResult=null,nativeExit=null;String end="MDI connection failed",setup="";
         try{
             lease=FirmwareGate.use();
             directory=new File(getFilesDir(),"mdi-sessions/"+UUID.randomUUID());Files.createDirectories(directory.toPath());if(attempt!=null)attempt.bind(directory,authority.equals("seeds")?"security_seeds":"full_native","connection");
@@ -188,7 +188,7 @@ public final class MdiUsbActivity extends Activity {
             if(stopping)Files.write(new File(directory,"session-stop").toPath(),new byte[]{1});
             keyPump=new InteractiveKeyPump(new File(nativeDirectory,"native-key.txt"),e->ui.post(()->setMessage("Firmware input unavailable")));
             if(stopping)keyPump.cancel();
-            File output=nativeDirectory;ui.post(()->{if(!closed){health.begin(output);lcdPump.setDirectory(output);}});
+            File output=nativeDirectory,sessionRoot=directory;ui.post(()->{if(!closed){health.begin(sessionRoot);lcdPump.setDirectory(output);}});
             UsbConfiguration cfg=null;
             for(int n=0;n<device.getConfigurationCount();n++)if(device.getConfiguration(n).getId()==2)cfg=device.getConfiguration(n);
             if(cfg==null)throw new IOException("Unsupported MDI USB configuration");
@@ -245,11 +245,11 @@ public final class MdiUsbActivity extends Activity {
             JSONObject report=json(new File(directory,"result-private.json"),65536);
             transportClean=report.optBoolean("filter_disabled")&&report.optBoolean("halt_sent")&&report.optBoolean("USB_IN_cancel_reaped");
             JSONObject workflow=report.optJSONObject("workflow");JSONObject nativeResult=workflow==null?null:workflow.optJSONObject("native_firmware");
-            MdiSessionOutcome outcome=new MdiSessionOutcome(result,nativeResult);nativeExit=outcome.exitCode;forcedNative=outcome.forced;executionFailed=outcome.failed;workflowSucceeded=!executionFailed;
+            MdiSessionOutcome outcome=new MdiSessionOutcome(result,nativeResult,workflow);nativeExit=outcome.exitCode;forcedNative=outcome.forced;executionFailed=outcome.failed;workflowSucceeded=!executionFailed;nativeLaunched=outcome.nativeLaunched;
             setup=workflow==null?"":workflow.optString("setup_needed");
             if(nativeResult!=null)transportClean&=nativeResult.optBoolean("transport_cleanup_ok");
             end=executionFailed?"MDI native session failed":stopping?(detached?"MDI USB disconnected during the session":"Stopped by operator"):!setup.isEmpty()?"MDI identified · setup needed":result==0?"MDI session ended":workflow!=null&&workflow.has("error")?workflow.optString("error"):"MDI connection or session failed";
-            if(!transportClean)end+=" · transport cleanup unconfirmed";
+            if(!nativeLaunched&&executionFailed)end=MdiSessionOutcome.failureMessage(outcome.failureCategory);
         }catch(Throwable error){executionFailed=connection!=null||!stopping;end=executionFailed?(error instanceof IOException?error.getMessage():"MDI connection failed"):"Stopped before MDI transport started";
             if(attempt!=null&&executionFailed)attempt.failure(error);
         }finally{
@@ -263,8 +263,8 @@ public final class MdiUsbActivity extends Activity {
             if(lease!=null)lease.close();OWNED.set(false);running.set(false);
             String usbState=connection==null?"not_attempted":usbClean?"succeeded":"failed",protocolState=transportClean?"succeeded":carrierResult==null?"unknown":"failed";
             final boolean finalFailure=executionFailed||forcedNative||detached||!usbClean||carrierResult!=null&&!transportClean||!stopping&&!workflowSucceeded;
-            final File completedOutput=nativeDirectory;
-            final String result=!setup.isEmpty()&&!finalFailure?end:NativeSessionEnd.message("MDI",nativeExit==null?carrierResult:nativeExit,forcedNative,stopping,usbState,protocolState);
+            final File completedOutput=directory;
+            final String result=nativeLaunched?(nativeExit==null&&!forcedNative?"MDI firmware process result unavailable · Changes not verified; check saved session"+NativeSessionEnd.cleanupSuffix(usbState,protocolState):NativeSessionEnd.message("MDI",nativeExit,forcedNative,stopping,usbState,protocolState)):end+" · Changes not verified; check saved session"+NativeSessionEnd.cleanupSuffix(usbState,protocolState);
             final String requiredSetup=setup;
             final boolean released=transportClean&&usbClean;
             try{if(directory!=null)FirmwareStore.writeJson(new File(directory,"host-release.json"),new JSONObject().put("schema",1).put("adapter","mdi").put("native_run_result",carrierResult==null?JSONObject.NULL:carrierResult).put("child_exit_code",nativeExit==null?JSONObject.NULL:nativeExit).put("forced_termination",forcedNative).put("usb_release",usbState).put("protocol_cleanup",protocolState).put("workflow_qualified",false));}catch(Exception ignored){}
