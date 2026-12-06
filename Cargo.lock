@@ -598,7 +598,7 @@ dependencies = [
 
 [[package]]
 name = "tech2-emu"
-version = "0.2.30-preview.1"
+version = "0.2.30-preview.2"
 dependencies = [
  "libc",
  "m68k",

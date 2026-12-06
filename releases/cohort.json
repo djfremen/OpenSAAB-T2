@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "0.2.30-preview.1",
+  "version": "0.2.30-preview.2",
   "release_date": "2026-12-06",
   "scope": "coordinated private candidates; incomplete bindings and hardware checks block uniform qualification",
   "contracts": {

@@ -1,6 +1,6 @@
 [package]
 name = "opensaab-mdi-android"
-version = "0.2.30-preview.1"
+version = "0.2.30-preview.2"
 edition = "2021"
 license = "MPL-2.0"
 
