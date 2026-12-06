@@ -85,9 +85,9 @@ extension Shell {
       return
     }
     updateSecurity()
-    guard let firmware=store.selected?.id,
-      let run=session?.run ?? SecurityWorkspace.previousRun(state:state,firmware:firmware) else {
-      showError("No collected security data yet. Connect an adapter to collect fresh data.");return
+    guard let firmware=store.selected?.id else { firmwareDialog();return }
+    guard let run=session?.run ?? SecurityWorkspace.previousRun(state:state,firmware:firmware) else {
+      requestFreshSecurity();return
     }
     let current=session
     let adapter: USBAdapterEndpoint?
@@ -98,7 +98,7 @@ extension Shell {
       let a=NSAlert();a.messageText="Security data already processed"
       a.informativeText="Keep using the processed security data in the original firmware, or choose a new collection. Reprocessing is not needed for POST-AUTH data. Vehicle authorization is checked by the firmware."
       a.addButton(withTitle:needsResume && adapter != nil ? "Resume in Full session" : current != nil ? "Continue firmware":"Keep existing data")
-      if current?.adapter != nil {a.addButton(withTitle:"Collect fresh data")}
+      a.addButton(withTitle:"Collect fresh data")
       a.addButton(withTitle:"Cancel")
       let choice=a.runModal()
       if choice == .alertFirstButtonReturn {
@@ -114,7 +114,7 @@ extension Shell {
           }
         } else {window.makeFirstResponder(lcd)}
       }
-      else if choice == .alertSecondButtonReturn,let connected=current?.adapter {beginFreshSecurity(adapter:connected)}
+      else if choice == .alertSecondButtonReturn {requestFreshSecurity()}
       return
     }
     busy=true;refresh();status.stringValue="Checking existing security data…"
@@ -136,27 +136,39 @@ extension Shell {
           self.status.stringValue="Security data needs attention · See the available choices."
           a.informativeText=reason+"\n\nConnect an adapter to collect fresh data. Earlier sessions and downloaded firmware are preserved."
         }
-        if current?.adapter != nil {a.addButton(withTitle:"Collect fresh data")}
+        a.addButton(withTitle:"Collect fresh data")
         a.addButton(withTitle:"Cancel")
         let choice=a.runModal()
         if let hash=selectedHash,choice == .alertFirstButtonReturn {
           self.securityConsent(run:run,firmware:firmware,adapter:adapter,existingHash:hash)
-        } else if let connected=current?.adapter,choice == (selectedHash == nil ? .alertFirstButtonReturn:.alertSecondButtonReturn) {
-          self.beginFreshSecurity(adapter:connected)
+        } else if choice == (selectedHash == nil ? .alertFirstButtonReturn:.alertSecondButtonReturn) {
+          self.requestFreshSecurity()
         }
       }
     }
   }
-  func beginFreshSecurity(adapter:USBAdapterEndpoint) {
+  func requestFreshSecurity() {
+    if let adapter=session?.adapter {beginFreshSecurity(adapter:adapter)}
+    else {detectUSBAdapter(securityCollection:true)}
+  }
+  func freshCollectionChoice(allowGuided:Bool) -> Bool? {
     let a=NSAlert();a.messageText="Collect fresh security data?"
-    a.informativeText="This restarts the original firmware with a new working card. Your existing data and downloaded firmware are preserved. Follow the ignition-key prompts yourself. Nothing is uploaded until you choose processing and consent."
-    a.addButton(withTitle:"Collect fresh data");a.addButton(withTitle:"Cancel")
-    guard a.runModal() == .alertFirstButtonReturn else{return}
+    a.informativeText="Use a new working card; existing data and downloaded firmware are preserved. Manual collection leaves menu navigation to you. Guided collection assists recognized menus only. Follow physical ignition prompts yourself. Nothing is uploaded until you separately process and consent."
+    a.addButton(withTitle:"Manual collection")
+    if allowGuided {a.addButton(withTitle:"Guided collection")}
+    a.addButton(withTitle:"Cancel")
+    let choice=a.runModal()
+    if choice == .alertFirstButtonReturn {return false}
+    if allowGuided && choice == .alertSecondButtonReturn {return true}
+    return nil
+  }
+  func beginFreshSecurity(adapter:USBAdapterEndpoint) {
+    guard let guided=freshCollectionChoice(allowGuided:adapter.kind == .chipsoft) else{return}
     stop {
       self.start(adapter:adapter,mode:.seeds,freshSecurity:true)
       self.securityResumeAdapter=adapter;self.securityNavigation=[:]
       // The qualified Nano path collects through original menus and physical prompts.
-      self.securityNavigating=adapter.kind == .chipsoft;self.securityTransferRun=nil
+      self.securityNavigating=guided && adapter.kind == .chipsoft;self.securityTransferRun=nil
       self.status.stringValue="Collecting security data · Follow the original ignition-key prompts."
     }
   }

@@ -237,6 +237,11 @@ enum ShellChecks {
     print("PASS " + message)
   }
   static func unit(catalog: URL) throws {
+    let observer=USBTerminationObserver(path:"/dev/opensaab-synthetic-no-device",directory:fm.temporaryDirectory)
+    observer.close()
+    let observerDeadline=Date().addingTimeInterval(2)
+    while !observer.stopped && Date()<observerDeadline {Thread.sleep(forTimeInterval:0.01)}
+    try need(observer.stopped,"Passive USB observer closes even before notification setup")
     try consoleRetention()
     try nanoBinding()
     let temp = fm.temporaryDirectory.appendingPathComponent("opensaab-check-" + UUID().uuidString)

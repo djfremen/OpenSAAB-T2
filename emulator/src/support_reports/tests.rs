@@ -220,3 +220,32 @@ fn first_adapter_failure_survives_upload_and_later_operator_stop_without_raw_sec
     assert!(!report.to_string().contains("PRIVATE"));
     assert_eq!(report["recent_sessions"][0]["session_end"]["reason"],"user_stop");
 }
+
+#[test]
+fn prompt_only_descriptions_are_not_submitter_notes() {
+    assert!(!super::notes_provided("Emulation stopped or appeared unresponsive. What I was doing: "));
+    assert!(!super::notes_provided("The session stopped: exit 3\nWhat I was doing: "));
+    assert!(super::notes_provided("The session stopped: exit 3\nWhat I was doing: reading values"));
+    assert!(super::notes_provided("What I was doing: user-written sentence"));
+}
+
+#[test]
+fn native_cleanup_and_historical_builds_remain_separate_facts() {
+    let root=fixture();
+    for (name,version) in [("old-run","0.2.29-ecm-preview.2"),("current-run","0.2.29-ecm-preview.6")] {
+        let run=root.join("runs").join(name);fs::create_dir_all(&run).unwrap();
+        fs::write(run.join("connection-evidence.json"),json!({"app_version":version}).to_string()).unwrap();
+    }
+    let current=root.join("runs/current-run");
+    fs::write(current.join("native-nano-cleanup.json"),json!({"schema":1,"cleanup_zero_status_reply_count":6,"cleanup_request_count":6,"serial_closed":true,"cleanup_confirmed":true,"operation_error":"PRIVATE_PAYLOAD"}).to_string()).unwrap();
+    fs::write(root.join("last-app-error.json"),json!({"run_name":"current-run","utc":"2026-12-06T12:00:00Z","kind":"session_error"}).to_string()).unwrap();
+    let report=collect(&root,"",&mac()).unwrap();let runs=report["recent_sessions"].as_array().unwrap();
+    assert_eq!(runs[0]["version"],"0.2.29-ecm-preview.6");
+    assert_eq!(runs[0]["incident_relation"],"same_session");
+    assert_eq!(runs[1]["incident_relation"],"different_session");
+    assert_eq!(runs[1]["version"],"0.2.29-ecm-preview.2");
+    assert_eq!(runs[0]["native_cleanup"]["cleanup_replies_ok"],6);
+    assert!(runs[0]["diagnostic_evidence"].get("cleanup").is_none(),"Native evidence must not invent host cleanup");
+    assert!(!report.to_string().contains("PRIVATE_PAYLOAD"));
+    fs::remove_dir_all(root).unwrap();
+}

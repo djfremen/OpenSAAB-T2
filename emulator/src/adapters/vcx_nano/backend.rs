@@ -83,6 +83,12 @@ fn serial_budget_error(elapsed: Duration, received: u64) -> Option<&'static str>
     else if received > 1_000_000 { Some("Native macOS Nano receive budget exceeded") }
     else { None }
 }
+fn monotonic_raw_ms() -> Option<u64> {
+    #[cfg(target_os="macos")]
+    { let mut value=libc::timespec {tv_sec:0,tv_nsec:0};
+      if unsafe {libc::clock_gettime(libc::CLOCK_MONOTONIC_RAW,&mut value)}==0 {return Some(value.tv_sec as u64*1000+value.tv_nsec as u64/1_000_000)} }
+    None
+}
 pub struct Bridge {
     input: Option<SyncSender<(usize, CanTransmission)>>,
     output: Receiver<Event>,
@@ -344,12 +350,13 @@ impl Bridge {
             })();
             // Stop creating guest traffic before closing both physical channels.
             ledger.close();
-            let mut cleanup = true;
+            let disconnected = serial && result.as_ref().err().is_some_and(|e| crate::adapter_failure::cause(e)=="adapter_disconnected");
+            let mut cleanup = !disconnected;
             let mut cleanup_requests = 0usize;
             let mut cleanup_zero_replies = 0usize;
             let mut cleanup_replies = Vec::new();
             for channel in [1, 0] {
-                if opened[channel as usize] {
+                if opened[channel as usize] && !disconnected {
                     for request in nano_channel::shutdown(channel) {
                         cleanup_requests += 1;
                         // Cleanup consumes real traffic but never queues it back to a stopped guest.
@@ -389,6 +396,8 @@ impl Bridge {
                     "attempted_channels":attempted_channels,"cleanup_request_count":cleanup_requests,
                     "cleanup_zero_status_reply_count":cleanup_zero_replies,"cleanup_replies":cleanup_replies,
                     "serial_closed":serial_closed,"cleanup_confirmed":cleanup && serial_closed,
+                    "cleanup_skipped_reason":if disconnected {Some("serial_disconnected")} else {None},
+                    "serial_failure_observed_monotonic_ms":if disconnected {monotonic_raw_ms()} else {None},
                     "startup_complete":startup.installed_record_verified,"query_record_verified":startup.query_record_verified,
                     "installed_record_verified":startup.installed_record_verified,"fresh_dh_exchanges":startup.fresh_dh_exchanges,
                     // Preserve the worker failure separately from its real

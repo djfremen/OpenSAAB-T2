@@ -389,6 +389,7 @@ final class EmulatorSession {
   private var console = Data(), queue: [String] = [], frameDate: Date?
   private var consolePersistenceFailed = false
   private var diagnosticActivity: DiagnosticActivity?
+  private var terminationObserver: USBTerminationObserver?
   var diagnosticActivityActive: Bool { diagnosticActivity?.active == true }
   // MX+ outcome evidence latched per line as output streams (Android readLogs parity),
   // so console truncation or late delivery cannot hide the read-gate rejection.
@@ -536,6 +537,7 @@ final class EmulatorSession {
       throw error
     }
     if connected { diagnosticActivity = DiagnosticActivity() }
+    if let adapter=self.adapter,adapter.kind == .nano {terminationObserver=USBTerminationObserver(path:adapter.port,directory:run)}
     let metadata: [String: Any] = [
       "pid": process.processIdentifier, "mode": mxBridge != nil ? "obdlink-original-firmware-read" : self.adapter == nil ? "offline" : mode.rawValue, "architecture": shellArchitecture, "run": run.path,
       "adapter": mxBridge != nil ? "obdlink_mxp" : self.adapter?.kind.rawValue ?? "offline",
@@ -620,7 +622,9 @@ final class EmulatorSession {
       Thread.sleep(forTimeInterval: 0.02)
     }
   }
-  private func finishStop(forced: Bool) -> Bool {
+  private func finishStop(forced: Bool) -> Bool { recordCleanupEvidence(forced:forced) }
+  @discardableResult func recordCleanupEvidence(forced: Bool) -> Bool {
+    guard !running else {return false}
     let outcome = SessionStopOutcome(forcedProcessExit: forced,
       protocolCleanupConfirmed: mx != nil ? (mx!.bluetoothClosed && Self.mxProtocolCleanupConfirmed(run: run)) : adapter?.kind == .mdi ? MdiCleanup.confirmed(run:run) : adapter?.kind != .nano || NanoCleanup.confirmed(run: run))
     let detail:[String:Any] = ["child_exit_code":Int(process.terminationStatus),"forced_termination":forced,
@@ -633,10 +637,12 @@ final class EmulatorSession {
     }
     try? JSONSerialization.data(withJSONObject:evidence).write(to:run.appendingPathComponent("cleanup-evidence.json"),options:.atomic)
     stopOutcome = outcome
+    terminationObserver?.close();terminationObserver=nil
     diagnosticActivity?.close(); diagnosticActivity = nil
     return outcome.continuationSafe
   }
   deinit {
+    terminationObserver?.close()
     if running { kill(process.processIdentifier, SIGKILL) }
     mx?.close()
     pipe.fileHandleForReading.readabilityHandler = nil

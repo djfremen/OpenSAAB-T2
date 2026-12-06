@@ -139,7 +139,7 @@ extension Shell {
       return USBAdapterEndpoint(kind: .chipsoft, port: endpoint.port, identity: identity)
     }
   }
-  func connectNano(port: String, mode: ChipsoftSessionMode, attempt: ConnectionAttempt) {
+  func connectNano(port: String, mode: ChipsoftSessionMode, attempt: ConnectionAttempt, freshSecurity:Bool = false) {
     guard !busy, session == nil, store.selected != nil else { return }
     attempt.selectAdapter("NANO")
     busy = true; refresh(); attempt.advance("IDENTIFICATION")
@@ -160,7 +160,7 @@ extension Shell {
           self.vehicle.stringValue = "VCX Nano · VIN " + vin
           self.status.stringValue = "VIN verified. Starting original diagnostic software…"
           attempt.advance("FIRMWARE_START"); self.connectionAttempt = attempt
-          self.start(adapter: endpoint, mode: mode)
+          self.start(adapter: endpoint, mode: mode, freshSecurity:freshSecurity)
         } catch {
           attempt.finish("FAILED", "PROTOCOL_OR_PROCESS_ERROR")
           self.vehicle.stringValue = "VCX Nano · Vehicle connection not verified"

@@ -679,6 +679,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
       }
       // The emulator classifies adapter stops in shared Rust (adapter_failure.rs) and writes
       // the result to report.json; this shell only presents it.
+      _ = current.recordCleanupEvidence(forced:false)
       let failure = AdapterFailure.read(run: current.run)
       status.stringValue = failure.map { $0.title + " · See Console." }
         ?? "Session ended · exit \(code) · See Console"
@@ -1145,7 +1146,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     downloadTask?.resume()
   }
-  func detectUSBAdapter(readCodes: Bool = false) {
+  func detectUSBAdapter(readCodes: Bool = false, securityCollection: Bool = false) {
     guard !busy, session == nil else { return }
     guard store.selected != nil else { firmwareDialog(); return }
     let attempt = ConnectionAttempt(state: state)
@@ -1159,18 +1160,23 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
     } catch { attempt.finish("FAILED", "IO_ERROR"); showError(error.localizedDescription); return }
     let chooser = USBAdapterChooser(readCodes:readCodes,
       scan:{ try USBAdapterDiscovery.snapshot(profiles:profiles) })
-    guard let (candidate,mode) = chooser.run(),let kind = candidate.profile?.kind else {
+    guard let (candidate,selectedMode) = chooser.run(),let kind = candidate.profile?.kind else {
       attempt.finish("CANCELLED", "USER_STOP"); return
     }
+    let mode:ChipsoftSessionMode = securityCollection ? .seeds : selectedMode
+    let guided:Bool
+    if securityCollection {guard let choice=freshCollectionChoice(allowGuided:kind == .chipsoft) else {attempt.finish("CANCELLED","USER_STOP");return};guided=choice}
+    else {guided=false}
+    securityNavigating=guided;securityNavigation=[:];securityTransferRun=nil;securityNavigationGeneration += 1
     let port = candidate.port
     if kind == .mdi {
       attempt.selectAdapter("MDI");self.connectionAttempt=attempt
       securityResumeAdapter=USBAdapterEndpoint(kind:.mdi,port:port)
       vehicle.stringValue="MDI · Reading fresh adapter identity and VIN…"
-      self.start(adapter:securityResumeAdapter,mode:mode);return
+      self.start(adapter:securityResumeAdapter,mode:mode,freshSecurity:securityCollection);return
     }
     if kind == .nano {
-      connectNano(port: port, mode: mode, attempt: attempt)
+      connectNano(port: port, mode: mode, attempt: attempt, freshSecurity:securityCollection)
       return
     }
     attempt.selectAdapter("CHIPSOFT")
@@ -1240,7 +1246,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 "VIN verified. Starting original diagnostic software…"
               attempt.advance("FIRMWARE_START")
               attempt.selectAdapter("CHIPSOFT"); self.connectionAttempt = attempt
-              self.start(chipsoftPort: port, mode: mode)
+              self.start(chipsoftPort: port, mode: mode, freshSecurity:securityCollection)
             } else {
               self.status.stringValue =
                 readCodes ? "Startup VIN/code read failed or incomplete. No confirmed code list. Check ignition and see Console." : "Chipsoft identified; no VIN reply from the ECU. Check ignition and P-bus. See Console."

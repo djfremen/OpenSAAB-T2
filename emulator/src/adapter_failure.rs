@@ -8,7 +8,9 @@ pub mod progress;
 
 /// Fixed diagnostic labels only. Raw error text remains in the private local report.
 pub fn cause(raw: &str) -> &'static str {
-    if raw.contains("command guard blocked before")
+    if raw.contains("Native macOS Nano 30-minute session deadline expired") || raw.contains("Native macOS Nano receive budget exceeded") {
+        "session_budget_reached"
+    } else if raw.contains("command guard blocked before")
         || raw.contains("command rejected by collection profile")
         || raw.contains("command/continuation gate rejected request")
         || raw.contains("session gate rejected request")
@@ -40,6 +42,7 @@ pub fn cause(raw: &str) -> &'static str {
     }
 }
 const CAUSES: &[&str] = &[
+    "session_budget_reached",
     "local_policy_refusal",
     "adapter_disconnected",
     "nano_checksum_mismatch",
@@ -49,6 +52,17 @@ const CAUSES: &[&str] = &[
     "transport_write_failure",
     "unclassified_adapter_error",
 ];
+
+#[cfg(test)]
+#[test]
+fn configured_nano_limits_are_distinct_from_transport_failure() {
+    for text in ["Native macOS Nano 30-minute session deadline expired","Native macOS Nano receive budget exceeded"] {
+        let failure=classify(text,None);
+        assert_eq!(failure["cause"],"session_budget_reached");
+        assert_eq!(failure["title"],"Nano session limit reached");
+        assert_eq!(failure["ecu_rejected"],false);
+    }
+}
 
 fn nano_status(raw: &str) -> Option<Value> {
     let (_, rest) = raw.split_once("opcode ")?;
@@ -169,6 +183,10 @@ pub fn classify(raw: &str, last_tx: Option<&TxContext>) -> Value {
     let raw_short: String = raw.chars().take(300).collect();
     let tx = last_tx.map(|t| json!({"controller":t.controller,"bus":t.bus,"wake":t.wake,"id":format!("{:03X}",t.id),"dlc":t.dlc}));
     let out = |kind: &str, title: &str, message: String| json!({"schema":1,"kind":kind,"title":title,"message":message,"adapter_error":raw_short,"cause":cause(raw),"nano_status":nano_status(raw),"last_tx":tx,"ecu_rejected":false});
+    if cause(raw)=="session_budget_reached" {
+        return out("adapter_stopped","Nano session limit reached",
+            "The configured 30-minute or receive-count limit ended this Nano session. Preserve the saved session and wait for confirmed cleanup before starting a new connection. This is not an ECU rejection or a completed vehicle operation. No operation is replayed automatically.".into());
+    }
     if let Some(rest) = raw
         .split_once("command guard blocked before transport:")
         .or_else(|| raw.split_once("command guard blocked before USB:"))

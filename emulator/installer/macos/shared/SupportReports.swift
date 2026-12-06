@@ -31,9 +31,10 @@ final class ConnectionAttempt {
   }
   func finish(_ result:String,_ why:String="NONE"){guard open else{return};outcome=result;reason=why;save()}
   private func save(){
-    let record:[String:Any]=["format":1,"attempt_id":id,"created_utc":created,"adapter":adapter,"stage":stage,
+    var record:[String:Any]=["format":1,"app_version":shellVersion,"attempt_id":id,"created_utc":created,"adapter":adapter,"stage":stage,
       "outcome":outcome,"reason":reason,"elapsed_ms":elapsed,"stages":stages]
     if let run=boundRun {
+      record["run_name"]=run.lastPathComponent
       let file=run.appendingPathComponent("connection-evidence.json")
       var evidence=((try? Data(contentsOf:file)).flatMap{try? JSONSerialization.jsonObject(with:$0) as? [String:Any]}) ?? [:]
       evidence["primary_reason"]=reason
@@ -115,7 +116,7 @@ extension Shell {
   }
   /// Handled-error breadcrumb for the next report. Rust bounds it and removes VIN-like text.
   func recordAppError(_ message:String,kind:String="handled_error") {
-    var record:[String:Any]=["utc":ISO8601DateFormatter().string(from:Date()),"kind":kind,"message":String(message.prefix(600))]
+    var record:[String:Any]=["app_version":shellVersion,"utc":ISO8601DateFormatter().string(from:Date()),"kind":kind,"message":String(message.prefix(600))]
     if let run=session?.run {record["run_name"]=run.lastPathComponent}
     try? JSONSerialization.data(withJSONObject:record).write(to:state.appendingPathComponent("last-app-error.json"),options:.atomic)
   }
