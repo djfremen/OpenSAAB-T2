@@ -83,6 +83,10 @@ def main():
     if spec.get('schema') != 1 or spec.get('architecture') != 'arm64-v8a':
         raise ValueError('Unsupported preview build specification')
     version = spec['application_version']
+    sys.path.insert(0, str(REPO / 'tools/release'))
+    from cohort import load
+    if version != load(REPO)['version']:
+        raise ValueError('Preview differs from the coordinated product version')
     output = args.output.resolve()
     if output == REPO or REPO in output.parents or output.exists():
         raise ValueError('Use a new output directory outside the source checkout; historical output is never overwritten')
@@ -254,7 +258,7 @@ def main():
     write_json(output / 'build-commands.json', {'schema': 1, 'source_revision': commit, 'commands': commands})
     receipt_paths = ['toolchain-receipt.json', 'cargo-dependency-receipt.json', 'native-components.json',
                      'build-commands.json', 'package/report-dependency-receipt.json']
-    manifest = {'schema': 1, 'product': 'OpenSAAB', 'version': version, 'application_version': version, 'version_code': spec['version_code'],
+    manifest = {'schema': 1, 'cohort_sha256': sha(REPO / 'releases/cohort.json'), 'interface_contract_sha256': sha(REPO / 'android/tech2-app/interface-contract.json'), 'product': 'OpenSAAB', 'version': version, 'application_version': version, 'version_code': spec['version_code'],
                 'platform': 'android', 'artifact_sha256': sha(apk),
                 'security_access': {'policy': 'security-access-password-1', 'mode': 'no_operator_password'},
                 'capabilities': spec.get('capabilities', ['Android session lifecycle and outcome reporting source fixes',

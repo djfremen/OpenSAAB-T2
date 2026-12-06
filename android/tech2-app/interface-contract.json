@@ -446,6 +446,13 @@
       "privacy": "No raw reason, screen, key values, transport payload, register value or firmware bytes. Unsupported access address, width and direction are numerical emulator diagnostics.",
       "missing_evidence": "Explicitly unavailable or unknown; never infer normal completion or lack of crash.",
       "submission": "Same frozen review, separate consent and explicit send; no automatic upload."
+    },
+    "adapter_stop_summary": {
+      "version": "0.2.29-ecm-preview.2",
+      "field": "recent_sessions[].emulator_outcome.message",
+      "source": "Fixed cause labels, bounded Nano opcode/status integers and passive original-request category/counts",
+      "semantics": "Intent and queue acceptance do not prove transmission, ECU acceptance or persistence. Unknown stays unknown. Not a complete Add phase trace.",
+      "privacy": "No raw adapter error, payload, VIN, key, seed, screen or local path. Existing review and explicit send remain."
     }
   },
   "chipsoft_firmware_identity": {
@@ -573,7 +580,7 @@
       },
       {
         "id": "reset",
-        "label": "Reset security data (INIT_AUTH)"
+        "label": "Clear offset \u00b7 refresh access"
       }
     ],
     "rule": "Entries remain visible when a platform lacks a capability; show its specific reason. Visibility is not implementation or qualification. Android remains the behavior reference; no offline session invents a VIN or live diagnostic result.",
@@ -586,7 +593,7 @@
     }
   },
   "report_review": {
-    "version": 1,
+    "version": 2,
     "review_required": true,
     "automatic_upload": false,
     "consent_label": "I reviewed this report and agree to private upload",
@@ -594,10 +601,15 @@
     "body_identity": "Saved artifact ID and SHA-256 of the exact uploaded UTF-8 JSON bytes; ZIP is an export envelope only.",
     "restoration": "Restore the exact reviewed artifact. Changed/missing files are an explicit error; never regenerate or substitute the newest report.",
     "consent_lifetime": "Affirmative consent may survive configuration rotation only while the same open artifact ID/hash remains in a host-scoped ViewModel. Reset after dismissal, new preparation and process loss. Never persist affirmative consent.",
-    "confirmed_delivery": "On a newly confirmed upload with a durable artifact-bound receipt, dismiss review and return to the prior screen. Retain the receipt locally. Reopening a sent report displays Already sent and hides/disables Send and consent. If delivery cannot be confirmed or persisted, retain the review and explain the retry or receipt-preservation action. Legacy unbound receipts remain unknown.",
-    "uncertain_delivery": "Retain exact bytes and require explicit retry; local receipt binding does not establish server deduplication.",
+    "confirmed_delivery": "On a newly confirmed upload with a durable artifact-bound receipt, dismiss review and show a persistent selectable receipt with Copy receipt and Done. Keep it visible through rotation until Done. Reopening a sent report displays Already sent and hides/disables Send and consent. Receipt storage failure stays explicit; legacy unbound receipts remain unknown.",
+    "uncertain_delivery": "Use Receipt unconfirmed when a request may have reached intake but its receipt is unavailable. Retain the exact artifact and require explicit retry with consent; no automatic retry, no claim of rejection or server deduplication.",
     "active_reporting": "Target: report dialog over the existing session host, deliberately gate guest input and collect a bounded session snapshot without report-induced pause/resume. Android first pass retains the active-report guard until the shared collector schema is qualified.",
-    "collector": "Shared Rust collector/artifact/receipt/description engine is the migration target. Java retained only for the bounded first Android pass with immutable JSON restoration."
+    "collector": "Shared Rust collector/artifact/receipt/description engine is the migration target. Java retained only for the bounded first Android pass with immutable JSON restoration.",
+    "failure_states": {
+      "definite_rejection": "Use only when transmission was not attempted or an explicit non-accepting response is known.",
+      "uncertain": "Timeout, connection loss after attempted transmission, ambiguous server response or missing/invalid receipt does not establish rejection.",
+      "receipt_scope": "Confirms intake receipt only; not email inbox delivery, deduplication, ECU authorization or a repaired vehicle workflow."
+    }
   },
   "session_end": {
     "scope": [
@@ -823,6 +835,15 @@
       "engine_report": "The separate Trionic8 engine-code startup report is Chipsoft-only. Main Connect and start permits either recognized USB candidate through its existing shared native route.",
       "original_menus": "Actions -> Original menus retains cancellation of an automatic shortcut; it is not a connection acceptance label.",
       "qualification": "New discovery and chooser require installed Intel/ARM hardware UI qualification. Existing adapter receipts and gates are unchanged."
+    },
+    "mxplus_readiness_preview35_candidate": {
+      "candidate": "Android ARM64 0.1.1-preview.35",
+      "channel_probe": "A completed bounded AT rejection prompt proves channel liveness only; advance to explicit ATI, without requiring AT/OK.",
+      "identity_probe": "Require validated ELM327 identification from ATI; permit one explicit ATI retry for bounded completed STOPPED/? residue.",
+      "repeat_policy": "Two prompt-gated CRs only after confirmed ATI, repeating ATI; no unknown-command or vehicle replay.",
+      "adapter_only_check": "Identity mode permits AT/ATI/ATD/ATE0/STDI/STI/ATRV and confirmed ATI repeats; no VIN, CAN setup, card or firmware operation.",
+      "limits": "No repair or diagnosis of pre-write socket.connect failure. No inferred sleep, no-button reliability, hardware protection or cross-platform physical pass.",
+      "adoption": "Candidate workflow source and Android binding; canonical Apple/iOS/Windows/Linux bindings, packages and physical checks remain separately pending."
     }
   },
   "hscan_saved_reports": {
@@ -986,6 +1007,13 @@
           "mode": "unavailable"
         },
         "other_platforms": "No inherited implementation, interface or hardware qualification."
+      },
+      "transmit_header_correction": {
+        "version": "0.1.2-preview.1",
+        "profile": "Every opcode0x0008 request uses auxiliary header bytes 01 00 00 00, matching all753 transmissions across the three native reference captures. Commands retain zero auxiliary word.",
+        "boundary": "Android physical USB gate requires the exact transmit header; missing/unknown header words remain rejected. Existing command body allowlist, one-use budgets, consent/cancellation and strict reply/ECU/cleanup validation remain.",
+        "verification": "Candidate software checks and installed emulator verification are separate from physical contributor retest; other platforms inherit no hardware pass.",
+        "evidence": "releases/consistent-baseline/MONGOOSE_TX_HEADER_2026-10-23.json"
       }
     }
   },
@@ -1391,16 +1419,19 @@
     "version": "0.1.1-preview.20",
     "workflow": "S1\u2013S4 send only their canonical original firmware keys. The adjacent navigation instruction strip is informational and opens no dialog. Firmware controls help remains in App menu. No change to original firmware confirmation, erase permissions or frame bytes.",
     "evidence": "Owner preview.19 photo shows Firmware controls modal over original Clear confirmation. Source maps S4 to encoder8; only the adjacent clickable instruction strip or App menu can show that modal. Live read-only view hierarchy confirms the strip begins exactly at the S4 lower edge; no overlap or key remapping was established. Near-edge targeting is a supported explanation, not a captured touch-event proof.",
-    "qualification": "Exact preview.20 isolated Android touch-dispatch test and packaging pending. No live Fire input, installation or erase attempt during owner takeover.",
+    "qualification": "Preview.20 removes the modal-help click target from the navigation instruction strip beside the soft keys; Firmware controls help remains in App menu. On the exact installed ARM64 APK in a disposable Android emulator, real root-dispatched S4 centre/lower-edge taps each sent encoder8 once; adjacent-strip taps sent no key and opened no modal. Other keypad/gesture/guide and three activity-layout checks passed. Source S4 mapping, original confirmation, bounded clearing policy and adapter transport logic are unchanged. Fire remains under owner control on preview.19; preview.20 is not installed there and no vehicle test or erase was performed.",
     "targets": {
-      "android-arm32": "Source adoption and exact installed verification pending; no inherited Android ARM64 pass",
-      "macos-arm64": "Source adoption and exact installed verification pending; no inherited Android ARM64 pass",
-      "macos-x86_64": "Source adoption and exact installed verification pending; no inherited Android ARM64 pass",
-      "windows-x64": "Source adoption and exact installed verification pending; no inherited Android ARM64 pass",
-      "linux-x86_64": "Source adoption and exact installed verification pending; no inherited Android ARM64 pass",
-      "android-arm64": "Preview.20 shared UI source removes help click from instruction strip; exact build and isolated root-touch tests pending; Fire stays under owner control on preview.19",
-      "ios-arm64": "Implementation remains on hold; Android validation first"
-    }
+      "android-arm32": "Source/binding and exact installed verification pending; no inherited ARM64 emulator/Fire qualification",
+      "macos-arm64": "Source/binding and exact installed verification pending; no inherited ARM64 emulator/Fire qualification",
+      "macos-x86_64": "Source/binding and exact installed verification pending; no inherited ARM64 emulator/Fire qualification",
+      "windows-x64": "Source/binding and exact installed verification pending; no inherited ARM64 emulator/Fire qualification",
+      "linux-x86_64": "Source/binding and exact installed verification pending; no inherited ARM64 emulator/Fire qualification",
+      "android-arm64": "Exact preview.20 software touch suite passed in disposable emulator; signed APK ready, Fire remains owner-controlled on preview.19, no vehicle test",
+      "ios-arm64": "No implementation; Android validation first"
+    },
+    "source_revision": "ad6078180acfc8f6186841f51c79bee457e004b9",
+    "artifact_sha256": "83e76842517a724e77176006c793551a1f5a19c70f958f519eb5646c476b924e",
+    "candidate_receipt": "releases/consistent-baseline/ANDROID_SOFTKEY_HELP_PREVIEW20_CANDIDATE_2026-10-19.json"
   },
   "session_mode_selection": {
     "id": "normal-full-session-1",
@@ -1417,8 +1448,8 @@
       "Security-data collection, explicit maintenance actions, offline tools and isolated research probes retain their own scoped workflows. They do not silently change a normal connection or replay a vehicle request.",
       "Removing the chooser does not itself send a vehicle command, grant security access, clear codes or qualify an adapter. Installed and physical verification remain separate on every target."
     ],
-    "candidate": "Android ARM64 preview.40 source adopted; includes corrected Full-session help text. Build and installed verification recorded separately.",
-    "other_targets": "Android ARM32, macOS ARM64/x86_64, iOS ARM64, Windows x64 and Linux x86_64 adoption/build/installed/physical checks pending. Existing executables retain their recorded behavior."
+    "candidate": "Android ARM64 preview.40 built and installed on Fire; exact APK/all eight native hashes and idle Full-session UI verified. Emulator old-READ preference, binding mapping and layout checks passed without vehicle operations. Four-adapter physical Full paths pending.",
+    "other_targets": "macOS USB adoption in 0.2.29-ecm-preview.2; exact Intel/Apple silicon package, installed and physical scope recorded separately. Mac MX+ retains its limited binding. Other targets retain their separate adoption/qualification records."
   },
   "android_mxplus_startup_preview25": {
     "version": "0.1.1-preview.25",
@@ -1437,18 +1468,6 @@
     "evidence": "preview.25 repeated failure was 8161ms before process launch after successful VIN. Source and synthetic tests do not qualify the installed physical workflow; exact native archives and live results recorded separately.",
     "other_targets": "Shared core proof source adoption and Android ARM64 binding are scoped separately; ARM32/macOS/iOS/Windows/Linux installed and physical qualification pending."
   },
-  "android_session_modes_preview27": {
-    "version": "0.1.1-preview.27",
-    "date": "2026-10-21",
-    "scope": "Android Java only: session-mode clarity and recovery after the Oct 21 Fire HD 10 four-adapter garage tests. Native components reused unchanged from preview.26.",
-    "nano_full": "VCX Nano Full session is available on every build; the FLAG_DEBUGGABLE requirement is removed. Exclusive-profile and adapter-test conflicts still reject it.",
-    "mode_visibility": "One SessionModeBadge on the Ready chooser, the main firmware workspace and every adapter screen. FULL SESSION is a warning-colored badge stating vehicle changes are possible; READ-ONLY states changes are blocked. Connect and start names the mode. The Ready choice is remembered; first run stays Read-only.",
-    "read_only_refusal": "A Read-only guard refusal (Chipsoft profile=Read, Nano collection profile) is recognized from the existing log wording, explained, and offers Restart in Full session. Nothing restarts without that tap; the VIN is identified again.",
-    "security_resume": "MX+ Continue firmware reconnects the same adapter in Full (or the running Clear/Reset mode) with VIN re-check; no automatic Bluetooth reconnect after import. Nano Continue firmware without a confirmed session in that screen opens a fresh Full connection instead of a dead end.",
-    "security_reset": "Reset to INIT_AUTH is on every security panel (existing NoMoreGlobal SsaCardReset with backup and receipt).",
-    "transport_reporting": "Bluetooth connect failures keep the watchdog/real reason. MDI USB detach is recorded as DISCONNECTED, not USER_STOP; crash summary reads native/.",
-    "qualification": "Source, javac against android-36 and test-request-gate pass. Not built, installed or vehicle-tested."
-  },
   "security_card_reset_mcp": {
     "version": "0.1.1-preview.28",
     "scope": "Explicit authenticated MCP reset of stopped emulator working card only; no vehicle command",
@@ -1463,6 +1482,35 @@
     "lifecycle": "Background/manual takeover/cancel revokes commit permission; durable request IDs prevent replay after lost replies or restart; interrupted requests remain unverified",
     "qualification": "Source candidate only at commit time; build, installed and physical checks recorded separately. Other platform MCP bindings are pending."
   },
+  "session_lifecycle_outcomes": {
+    "id": "session-lifecycle-outcomes-1",
+    "date": "2026-10-22",
+    "candidate": "0.1.1-preview.38",
+    "scope": "Android ARM64 candidate; other target binding, installed and physical verification pending",
+    "rules": [
+      "Operator Stop requests native stop, rejects new diagnostic work, and keeps the existing bridge available for bounded adapter cleanup. Forced termination is explicit; the card lease is not released before actual process death.",
+      "General Stop invalidates queued startup generations even after VIN cleanup marks the worker idle. Stale VIN, permission and start callbacks cannot launch firmware. A clean idle security handoff preserves only explicit continuation.",
+      "Process stopped, diagnostic operation completed, protocol cleanup, host transport release and qualification are separate facts. Operator Stop is not a diagnostic pass. Unknown changes or cleanup remain unknown; existing errors remain visible.",
+      "Final reporting follows native cleanup and merges actual host release evidence; early snapshots cannot override final failed cleanup.",
+      "Imported security data shows Firmware running while already active, Waiting for cleanup while ownership remains, and Continue firmware only for an admissible stopped session. Same-run data survives retry/import/reconnect.",
+      "Hide new-connection actions during an active session; retain working original-firmware menu navigation. No shortcut, resume, retry or reconnect replays a vehicle change request or physical confirmation.",
+      "Radio sleep and Bluetooth failure layer are not inferred from elapsed time. Retain platform error, each socket attempt timing, write attempts and cleanup. Only the already bonded, authenticated MX+ path may retry the captured Android pre-stream read-ret-minus-one socket-open failure once, after confirmed close of the first socket and while pairing, power and cancellation permit. Both attempts share the original 20-second deadline. No request replay, insecure fallback, re-pairing or adapter reboot.",
+      "Original POST failures and UART timeouts remain observable. Do not fabricate a POST pass or classify all timeouts as harmless. Manual screen images retain the latest, final and fault captures while console text retains navigation history.",
+      "MX+ shared startup drains bounded pre-session bytes, accepts AT rejection with a prompt as an alive channel, then requires validated ATI with at most one adapter-only ATI retry for a lost first character. Only after known ATI may separately prompt-gated CR repeats run. Restore runtime defaults using ATD without ATZ/ATWS. Uncertain readiness fails closed before vehicle requests; unknown prior commands are never repeated.",
+      "Active MX+ firmware sessions keep the UART awake through continuous STM and original guest Tester Present. There is no extra host vehicle sender or keepalive monitor interruption, and this active-session policy ends on Stop.",
+      "Confirmed SPP release requires the socket and both streams to close, the owned reader thread to terminate, and connect/write calls to finish. A socket-close return alone is not complete transport release.",
+      "Physical SPP admission retains the prior transport owner across workflow failure until its actual confirmed-release predicate succeeds. A pending reader/writer or sticky socket/stream close failure blocks another physical session; failed cleanup requires a full Android force stop and reopen. Synthetic transport fixtures do not establish a hardware pass.",
+      "MX+ native cleanup sends FINISH CLEAN only after actual protocol cleanup succeeds, accepts exactly PARKED or CLOSED, and records protocol cleanup separately from transport disposition. Ordinary Stop closes the transport; protocol error uses CLOSE. An ambiguous finish acknowledgement falls back to full close and remains a failure.",
+      "Security processing may park the same SPP owner only when explicitly armed, native protocol cleanup succeeded, and the firmware child actually exited with code zero without forced termination. PARKED is not Bluetooth release, operation success, ECU authorization or a firmware/card lease. Failed or uncertain ownership closes the transport and preserves the failure.",
+      "A parked MX+ owner uses the rebuilt connection worker for serialized adapter-only ATI checks with a closed protocol. It must reach a validated prompt and actual worker death before one-use transfer for fresh VIN discovery. Same run, card/post-import hash, device, pairing compatibility and VIN remain bound; cancellation, backgrounding, expiry or failed import closes ownership. No extra vehicle sender, automatic retry or operation replay is introduced.",
+      "Failed startup reports preserve their actual transport or readiness reason before successful-discovery request-count checks. A failed open with zero vehicle requests is a connection failure, never a completed read or a successful-discovery count mismatch. Success still requires exactly one fresh request and confirmed cleanup or explicit bound handoff."
+    ],
+    "security": "No operator password; internal authentication, operation consent, exact VIN, authority profiles, firmware ownership and validated atomic SSA import remain required.",
+    "qualification": "Source/software checks do not establish hardware protection or a vehicle workflow pass. All four adapters require exact-candidate common golden-path qualification.",
+    "supersedes": {
+      "0.1.1-preview.31": "Rejected before installation: queued VIN-success callback could start firmware after operator Stop."
+    }
+  },
   "android_mxplus_bounded_connect_preview37": {
     "version": "0.1.1-preview.37",
     "date": "2026-10-22",
@@ -1476,12 +1524,19 @@
       "No unpairing, insecure fallback, adapter reboot or physical button automation"
     ],
     "qualification": "Software fixtures do not establish hardware reliability, radio sleep or completion of a vehicle workflow. All four adapters retain the same golden-path bar.",
-    "lifecycle_contract": "session-lifecycle-contract.json"
+    "lifecycle_contract": "Android candidate: android/tech2-app/session-lifecycle-contract.json"
   },
   "startup_error_preservation_preview38": {
     "version": "0.1.1-preview.38",
     "failed_probe": "Display sanitized bounded original failure before applying successful-discovery request-count checks. Zero writes on a failed socket open must not mask Bluetooth connect timed out.",
     "success": "Exactly one request, fresh VIN and confirmed cleanup or explicit handoff remain mandatory.",
     "adoption": "Shared candidate workflow source; other installed targets need independent binding/build/installed/physical verification."
+  },
+  "mdi_reporting_evidence": {
+    "version": 1,
+    "session_root": "Correlate mdi-sessions/<uuid> with its native child. Keep health, binding and host outcome at the root; resolve firmware outputs at native/.",
+    "outcome": "Fixed stage/category and bounded launch/discovery/child-exit facts only. Pre-firmware failures must not fabricate a firmware exit.",
+    "cleanup": "Host transport release and native/protocol cleanup remain separate observations. Unknown stays unknown.",
+    "privacy": "Fixed labels, enums, booleans, bounded counts only; no raw workflow error, native output, contact, VIN, serial or other identifier in summaries."
   }
 }

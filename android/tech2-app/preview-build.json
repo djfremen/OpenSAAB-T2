@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "application_version": "0.1.1-preview.42",
-  "version_code": 101042,
+  "application_version": "0.2.30-preview.1",
+  "version_code": 230001,
   "architecture": "arm64-v8a",
   "release_date": "2026-12-06",
   "retained_package": {

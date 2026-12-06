@@ -49,14 +49,12 @@ profile = PROFILES[args.profile]
 experimental = profile.abi == 'armeabi-v7a'
 demand_test = args.profile == 'headunit-arm32-test'
 if demand_test and args.release: parser.error('The demand-start integration profile is development-only')
-if experimental and not args.release:
-    args.version_name = '0.1-headunit-arm32-dev'
 if args.version_code < 1 or args.version_code > 2100000000:
     parser.error('version-code must be between 1 and 2100000000')
 if args.release and (args.version_name == '0.1-dev' or args.version_code == 1):
     parser.error('Release builds require explicit version-name and version-code')
 if args.release:
-    pattern = r'(\d{1,2})\.(\d{1,2})\.(\d{1,2})-headunit\.([1-9][0-9]?)' if experimental else r'(\d{1,2})\.(\d{1,2})\.(\d{1,2})(?:-preview\.([1-9][0-9]?))?'
+    pattern = r'(\d{1,2})\.(\d{1,2})\.(\d{1,2})(?:-(?:preview|headunit)\.([1-9][0-9]?))?'
     version = re.fullmatch(pattern, args.version_name)
     if not version:
         parser.error('Head-unit release requires MAJOR.MINOR.PATCH-headunit.N' if experimental else 'Release version must be MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-preview.N')
