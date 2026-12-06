@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 FILES = ('support_reports_api.py', 'support_entrypoint.py', 'Dockerfile.support', 'README.support.md',
-         'tests/test_support_reports.py', 'tests/test_offline_evidence.py', 'tests/test_identity.py')
+         'tests/test_support_reports.py', 'tests/test_offline_evidence.py', 'tests/test_identity.py', 'tests/test_mdi_evidence.py')
 sha = lambda b: hashlib.sha256(b).hexdigest()
 
 
