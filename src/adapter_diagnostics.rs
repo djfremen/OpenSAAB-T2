@@ -75,15 +75,16 @@ pub fn snapshot(dir: &Path) -> Value {
     let binding = read(dir,"connection-evidence.json");
     let observed = read(dir,"adapter-diagnostics.json");
     let startup = read(dir,"candi-startup.json");
+    let mdi = read(dir,"mdi-outcome.json");
     let mut out = json!({"schema":1,"family":"unknown","model":null,"firmware_version":null,"hardware_version":null,"driver_version":null,
         "transport":"unknown","compatibility":"unknown","state":"unknown","stage":"unknown","usb_release":"unknown","protocol_cleanup":"unknown",
-        "app_version":null,"architecture":null,"build":null,"attempt_id":null,"session_mode":"unknown","last_operation":"unknown","failure_kind":"unknown","terminal_pc":null,"process_exit_code":null});
+        "app_version":null,"architecture":null,"build":null,"attempt_id":null,"session_mode":"unknown","last_operation":"unknown","failure_kind":"unknown","management_reason":null,"terminal_pc":null,"process_exit_code":null});
     for (key, choices) in [
         ("family", &["chipsoft","nano","mdi","mongoose","obdlink","vlinker","offline","unknown"][..]),
         ("transport", &["android_usb","usb_cdc","j2534","bluetooth","offline","unknown"][..]),
         ("compatibility", &["accepted","rejected","unknown"][..]),
         ("state", &["initializing","ready","initialization_failed","session_failed","stopped","unknown"][..]),
-        ("stage", &["identification","channel_open","session","unknown"][..]),
+        ("stage", &["identification","channel_open","session","adapter_identity","firmware_setup","handshake","identifying","firmware","transport_loop","unknown"][..]),
         ("usb_release", &["succeeded","failed","unknown","not_attempted"][..]),
         ("protocol_cleanup", &["succeeded","failed","unknown","not_attempted"][..])
     ] { if let Some(s)=label(&observed[key],choices).or_else(||label(&binding[key],choices)) { out[key]=json!(s); } }
@@ -113,6 +114,16 @@ pub fn snapshot(dir: &Path) -> Value {
         let result=read(dir,"result.json");
         if let Some(s)=result["firmware"].as_str().filter(|s|version(s)) {out["firmware_version"]=json!(s);}
     }
+    if mdi["schema"]==1 {
+        if out["model"].is_null() && out["family"]=="mdi" {out["model"]=json!("Classic MDI");}
+        if let Some(s)=label(&mdi["stage"],&["adapter_identity","firmware_setup","handshake","identifying","firmware","transport_loop"]) {out["stage"]=json!(s);}
+        if let Some(s)=label(&mdi["failure_category"],&["mdi_discovery_timeout","mdi_discovery_transport_ended","mdi_firmware_setup_needed","mdi_management_bootstrap_failed","mdi_vin_read_failed","mdi_firmware_exit","mdi_transport_timeout","mdi_transport_error","operator_stop"]) {out["failure_kind"]=json!(s);}
+        if let Some(s)=label(&mdi["management_reason"],&["tcp_connect","io_or_timeout","reply_decode","pdu_absent","pdu_version_mismatch","pdu_already_running","registration_rejected","start_rejected","release_failed","other"]) {out["management_reason"]=json!(s);}
+        if out["firmware_version"].is_null() {
+            if let Some(s)=mdi["pdu_version"].as_str().filter(|s|version(s)) {out["firmware_version"]=json!(s);}
+        }
+        if mdi["native_launched"]==false && out["state"]=="session_failed" {out["state"]=json!("initialization_failed");}
+    }
     if let Some(advice)=crate::adapter_compatibility::chipsoft(&out) {out["compatibility_guidance"]=advice;}
     out
 }
@@ -120,9 +131,13 @@ pub fn console(v: &Value) -> String {
     let s=|key:&str|v[key].as_str().unwrap_or("unavailable");
     let pc=v["terminal_pc"].as_u64().map(|n|format!("0x{n:08X}")).unwrap_or("unavailable".into());
     let exit=v["process_exit_code"].as_i64().map(|n|n.to_string()).unwrap_or("unavailable".into());
+    let failure = match v["management_reason"].as_str() {
+        Some(reason) => format!("{} ({reason})", s("failure_kind")),
+        None => s("failure_kind").to_string(),
+    };
     let details = format!("CRASH DETAILS\n  App: OpenSAAB {} {} | build {}\n  Connection: {}\n  Adapter: {} | model {}\n  Firmware: {} | hardware {} | driver {}\n  Transport: {} | state {} | stage {}\n  Compatibility: {} | failure {}\n  Mode: {} | operation {}\n  Cleanup: USB {} | protocol {}\n  Terminal PC: {pc} | process exit {exit}",
         s("app_version"),s("architecture"),s("build"),s("attempt_id"),s("family"),s("model"),s("firmware_version"),s("hardware_version"),s("driver_version"),
-        s("transport"),s("state"),s("stage"),s("compatibility"),s("failure_kind"),s("session_mode"),s("last_operation"),s("usb_release"),s("protocol_cleanup"));
+        s("transport"),s("state"),s("stage"),s("compatibility"),failure,s("session_mode"),s("last_operation"),s("usb_release"),s("protocol_cleanup"));
     if let Some(advice)=crate::adapter_compatibility::chipsoft(v) {
         format!("{details}\n\n{}\n{}\nOfficial Chipsoft information: {}",advice["title"].as_str().unwrap(),advice["message"].as_str().unwrap(),advice["url"].as_str().unwrap())
     } else { details }
@@ -161,5 +176,24 @@ mod tests {
         fs::write(dir.join("connection-evidence.json"),json!({"app_version":"x\nINJECT","family":"chipsoft","attempt_id":"private","session_mode":"full_native"}).to_string()).unwrap();
         let v=snapshot(&dir);assert!(v["app_version"].is_null());assert!(v["firmware_version"].is_null());assert!(v["attempt_id"].is_null());
         assert_eq!(v["state"],"unknown");assert_eq!(v["family"],"chipsoft");fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn mdi_outcome_populates_stage_failure_subreason_and_pdu_version() {
+        let dir=std::env::temp_dir().join(format!("adapter-diagnostics-mdi-{}",std::process::id()));fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("connection-evidence.json"),json!({"family":"mdi","transport":"android_usb","primary_reason":"PROTOCOL_OR_PROCESS_ERROR","session_mode":"full_native","last_operation":"connection","cleanup":{"usb_release":"succeeded","protocol_cleanup":"succeeded"}}).to_string()).unwrap();
+        fs::write(dir.join("mdi-outcome.json"),json!({"schema":1,"stage":"handshake","failure_category":"mdi_management_bootstrap_failed","management_reason":"pdu_already_running","pdu_version":"2.5.33.154","native_launched":false,"serial":"PRIVATE"}).to_string()).unwrap();
+        let v=snapshot(&dir);
+        assert_eq!(v["model"],"Classic MDI");
+        assert_eq!(v["stage"],"handshake");
+        assert_eq!(v["state"],"initialization_failed");
+        assert_eq!(v["failure_kind"],"mdi_management_bootstrap_failed");
+        assert_eq!(v["management_reason"],"pdu_already_running");
+        assert_eq!(v["firmware_version"],"2.5.33.154");
+        let text=console(&v);
+        assert!(text.contains("stage handshake"));
+        assert!(text.contains("failure mdi_management_bootstrap_failed (pdu_already_running)"));
+        assert!(text.contains("Firmware: 2.5.33.154"));
+        assert!(!text.contains("PRIVATE"));
+        fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -79,7 +79,7 @@ public final class MdiUsbActivity extends Activity {
         console=new TextView(this);console.setTypeface(android.graphics.Typeface.MONOSPACE);console.setTextSize(11);
         console.setText("MDI session log stays on this device.");ScrollView scroll=new ScrollView(this);scroll.addView(console);
         controls=new Tech2Controls(this,lcd,scroll,code->{AndroidMcp.manual();security.manualNavigation();key(code);});controls.setActions(this::actions);
-        health=new EmulatorHealthMonitor(this,()->stop("Preparing report"));
+        health=new EmulatorHealthMonitor(this,()->{if(running.get()||permissionPending)stop("Preparing report");});
         lcdPump=new NativeLcdPump(bitmap->{
             if(bitmap==null){lcd.setImageDrawable(null);return;}
             if(!running.get()||stopping)return;
@@ -249,7 +249,7 @@ public final class MdiUsbActivity extends Activity {
             setup=workflow==null?"":workflow.optString("setup_needed");
             if(nativeResult!=null)transportClean&=nativeResult.optBoolean("transport_cleanup_ok");
             end=executionFailed?"MDI native session failed":stopping?(detached?"MDI USB disconnected during the session":"Stopped by operator"):!setup.isEmpty()?"MDI identified · setup needed":result==0?"MDI session ended":workflow!=null&&workflow.has("error")?workflow.optString("error"):"MDI connection or session failed";
-            if(!nativeLaunched&&executionFailed)end=MdiSessionOutcome.failureMessage(outcome.failureCategory);
+            if(!nativeLaunched&&executionFailed)end=MdiSessionOutcome.failureMessage(outcome.failureCategory,outcome.managementReason);
         }catch(Throwable error){executionFailed=connection!=null||!stopping;end=executionFailed?(error instanceof IOException?error.getMessage():"MDI connection failed"):"Stopped before MDI transport started";
             if(attempt!=null&&executionFailed)attempt.failure(error);
         }finally{
@@ -325,11 +325,12 @@ public final class MdiUsbActivity extends Activity {
         }catch(Exception unavailable){return false;}
     }
     private void stop(String reason){
+        boolean active=running.get()||permissionPending;
         requests.cancel();permissionPending=false;stopping=true;health.expectedStop();
         InteractiveKeyPump pump=keyPump;if(pump!=null)pump.cancel();
         File run=directory;
         if(run!=null&&running.get())new Thread(()->{try{Files.write(new File(run,"session-stop").toPath(),new byte[]{1});}catch(IOException ignored){}} ,"mdi-stop").start();
-        lcdPump.clear();setMessage(running.get()?reason+" · waiting for MDI cleanup":reason);
+        lcdPump.clear();if(active)setMessage(running.get()?reason+" · waiting for MDI cleanup":reason);
     }
     private void restart(boolean collect){
         if(running.get()||closed)return;

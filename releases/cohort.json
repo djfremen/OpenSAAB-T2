@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "version": "0.2.30-preview.2",
-  "release_date": "2026-12-06",
+  "version": "0.2.30-preview.3",
+  "release_date": "2026-12-09",
   "scope": "coordinated private candidates; incomplete bindings and hardware checks block uniform qualification",
   "contracts": {
     "emulator/ui/interface-contract.json": "934e29eb731690c76b57e75ab1c9d4f37aff7cd06704669c6953b2fcbcce9faf"

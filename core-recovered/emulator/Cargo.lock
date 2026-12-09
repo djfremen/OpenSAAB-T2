@@ -632,7 +632,7 @@ dependencies = [
 
 [[package]]
 name = "tech2-emu"
-version = "0.2.30-preview.2"
+version = "0.2.30-preview.3"
 dependencies = [
  "base64",
  "libc",

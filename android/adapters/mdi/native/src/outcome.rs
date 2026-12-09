@@ -2,9 +2,76 @@
 //! Fixed vocabulary only. Private workflow errors and identity never leave here.
 use serde_json::{json, Value};
 
+fn valid_pdu_version(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('.').collect();
+    (2..=4).contains(&parts.len())
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn pdu_version(management: &Value) -> Option<&str> {
+    management["applications"]
+        .as_array()?
+        .iter()
+        .find(|app| app["name"] == "PDU")?
+        .get("version")?
+        .as_str()
+        .filter(|v| valid_pdu_version(v))
+}
+
+fn classify_management_reason(management: &Value) -> &'static str {
+    let errors: Vec<&str> = management["errors"]
+        .as_array()
+        .map(|items| items.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let first = errors.first().copied().unwrap_or("");
+    let last_op = management["operations"]
+        .as_array()
+        .and_then(|ops| ops.last())
+        .and_then(|op| op["request"].as_u64());
+    if first.starts_with("Management release:")
+        || (management["acknowledged"] == true && errors.iter().any(|e| e.starts_with("Management release:")))
+    {
+        "release_failed"
+    } else if first.starts_with("Management TCP ") {
+        "tcp_connect"
+    } else if first.contains("deadline")
+        || first.starts_with("Management reply:")
+        || first.contains("peer closed")
+    {
+        "io_or_timeout"
+    } else if first == "PDU application absent" {
+        "pdu_absent"
+    } else if first == "Unqualified PDU profile" {
+        "pdu_version_mismatch"
+    } else if first.starts_with("PDU was already running") {
+        "pdu_already_running"
+    } else if first.starts_with("Start acknowledgement") || last_op == Some(0x830) {
+        "start_rejected"
+    } else if first.contains("handle") || last_op == Some(0x834) {
+        "registration_rejected"
+    } else if last_op == Some(0x836) {
+        "release_failed"
+    } else if last_op == Some(0x82e)
+        || first.contains("framing")
+        || first.contains("discriminator")
+        || first.contains("padding")
+        || first.contains("Truncated management")
+        || first.contains("Application count")
+        || first.contains("Management string bound")
+        || first.contains("record bound")
+    {
+        "reply_decode"
+    } else {
+        "other"
+    }
+}
+
 pub fn summary(report: &Value, phase: &str, launched: bool, discovery_ms: Option<u64>) -> Value {
     let workflow = &report["workflow"];
     let native = &workflow["native_firmware"];
+    let management = &workflow["management"];
     let error = report["error"]
         .as_str()
         .or_else(|| workflow["error"].as_str())
@@ -53,8 +120,18 @@ pub fn summary(report: &Value, phase: &str, launched: bool, discovery_ms: Option
         && report["USB_IN_cancel_reaped"] == true
         && report["discovery_multicast_left"] == true
         && (!launched || native["transport_cleanup_ok"] == true);
-    json!({"schema":1,"stage":stage,"failure_category":category,"native_launched":launched,
-        "discovery_elapsed_ms":discovery_ms,"child_exit_code":native["process_exit"].as_i64(),"transport_cleanup_ok":clean})
+    let mut out = json!({"schema":1,"stage":stage,"failure_category":category,"native_launched":launched,
+        "discovery_elapsed_ms":discovery_ms,"child_exit_code":native["process_exit"].as_i64(),"transport_cleanup_ok":clean});
+    if category == "mdi_management_bootstrap_failed" {
+        out["management_reason"] = json!(classify_management_reason(management));
+    }
+    if let Some(ack) = management["acknowledged"].as_bool() {
+        out["management_acknowledged"] = json!(ack);
+    }
+    if let Some(version) = pdu_version(management) {
+        out["pdu_version"] = json!(version);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -70,7 +147,7 @@ mod tests {
             ),
             (
                 "handshake",
-                json!({"management":{"serial":"SECRET"}}),
+                json!({"management":{"serial":"SECRET","errors":["PDU was already running; first-start witness required"],"applications":[{"name":"PDU","version":"2.5.33.154"}],"acknowledged":false}}),
                 "mdi_management_bootstrap_failed",
             ),
             (
@@ -94,6 +171,62 @@ mod tests {
             assert_eq!(s["native_launched"], false);
             assert!(s["child_exit_code"].is_null());
             assert!(!s.to_string().contains("SECRET"));
+        }
+    }
+    #[test]
+    fn management_subreasons_and_bounded_pdu_version_are_classified() {
+        for (mgmt, expected_reason, expected_ver) in [
+            (
+                json!({"errors":["Management TCP 9000: timed out"],"operations":[],"acknowledged":false}),
+                "tcp_connect",
+                None,
+            ),
+            (
+                json!({"errors":["PDU was already running; first-start witness required"],"applications":[{"name":"PDU","version":"2.5.33.154"}],"acknowledged":false}),
+                "pdu_already_running",
+                Some("2.5.33.154"),
+            ),
+            (
+                json!({"errors":["Unqualified PDU profile"],"applications":[{"name":"PDU","version":"8.5.33.160"}],"acknowledged":false}),
+                "pdu_version_mismatch",
+                Some("8.5.33.160"),
+            ),
+            (
+                json!({"errors":["Management discriminator mismatch"],"operations":[{"request":0x834}],"applications":[{"name":"PDU","version":"2.5.33.154 SN_SECRET"}],"acknowledged":false}),
+                "registration_rejected",
+                None,
+            ),
+            (
+                json!({"errors":["Start acknowledgement/properties differ"],"operations":[{"request":0x830}],"acknowledged":false}),
+                "start_rejected",
+                None,
+            ),
+            (
+                json!({"errors":["Management release: Management reply deadline"],"operations":[{"request":0x836}],"acknowledged":true}),
+                "release_failed",
+                None,
+            ),
+            (
+                json!({"errors":["Management reply deadline"],"operations":[{"request":0x82e}],"acknowledged":false}),
+                "io_or_timeout",
+                None,
+            ),
+            (
+                json!({"errors":["Management padding differs"],"operations":[{"request":0x82e}],"acknowledged":false}),
+                "reply_decode",
+                None,
+            ),
+        ] {
+            let s = summary(
+                &json!({"success":false,"workflow":{"management":mgmt}}),
+                "handshake",
+                false,
+                Some(500),
+            );
+            assert_eq!(s["failure_category"], "mdi_management_bootstrap_failed");
+            assert_eq!(s["management_reason"], expected_reason);
+            assert_eq!(s["pdu_version"].as_str(), expected_ver);
+            assert!(!s.to_string().contains("SN_SECRET"));
         }
     }
     #[test]

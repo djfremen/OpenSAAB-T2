@@ -62,6 +62,7 @@ FAILURE_CATEGORIES = set('unclassified adapter_firmware_not_validated native_mod
 FIELDS.update({'mdi_outcome','native_cleanup'})
 MDI_STAGES = set('adapter_identity firmware_setup handshake identifying firmware transport_loop'.split())
 MDI_CATEGORIES = set('none operator_stop mdi_discovery_timeout mdi_discovery_transport_ended mdi_firmware_setup_needed mdi_management_bootstrap_failed mdi_vin_read_failed mdi_firmware_exit mdi_transport_timeout mdi_transport_error'.split())
+MDI_MANAGEMENT_REASONS = set('tcp_connect io_or_timeout reply_decode pdu_absent pdu_version_mismatch pdu_already_running registration_rejected start_rejected release_failed other'.split())
 FAILURE_CATEGORIES.update(MDI_CATEGORIES - {'none','operator_stop'})
 FAILURE_CATEGORIES.update('mdi_usb_config_failed mdi_interface_claim_failed mdi_rndis_failed nano_serial_disconnected nano_rx_status_frame nano_rx_flags_error nano_extended_can_id nano_session_budget nano_native_stopped nano_rx_unverified'.split())
 def validate_native_cleanup(v):
@@ -77,13 +78,17 @@ def validate_native_cleanup(v):
     if v.get('cleanup_confirmed') is True and (v.get('serial_closed') is not True or v.get('cleanup_replies_total',0)==0 or v.get('cleanup_replies_ok')!=v.get('cleanup_replies_total')): raise ValueError('Unconfirmed native cleanup')
 
 def validate_mdi_outcome(v):
-    keys={'schema','stage','failure_category','native_launched','discovery_elapsed_ms','child_exit_code','transport_cleanup_ok'}
+    keys={'schema','stage','failure_category','native_launched','discovery_elapsed_ms','child_exit_code','transport_cleanup_ok','management_reason','management_acknowledged','pdu_version'}
     if not isinstance(v,dict) or set(v)-keys or type(v.get('schema')) is not int or v['schema']!=1 or not isinstance(v.get('stage'),str) or v['stage'] not in MDI_STAGES or not isinstance(v.get('failure_category'),str) or v['failure_category'] not in MDI_CATEGORIES:
         raise ValueError('Invalid MDI outcome')
-    for k in ('native_launched','transport_cleanup_ok'):
+    for k in ('native_launched','transport_cleanup_ok','management_acknowledged'):
         if k in v and type(v[k]) is not bool: raise ValueError('Invalid MDI outcome boolean')
     for k,limit in (('discovery_elapsed_ms',60000),('child_exit_code',255)):
         if k in v and (type(v[k]) is not int or not 0<=v[k]<=limit): raise ValueError('Invalid MDI outcome number')
+    if 'management_reason' in v and (not isinstance(v['management_reason'],str) or v['management_reason'] not in MDI_MANAGEMENT_REASONS):
+        raise ValueError('Invalid MDI management reason')
+    if 'pdu_version' in v and (not isinstance(v['pdu_version'],str) or not re.fullmatch(r'[0-9]{1,3}(?:\.[0-9]{1,3}){1,3}',v['pdu_version'])):
+        raise ValueError('Invalid MDI PDU version')
 
 # Bounded offline-emulation evidence v1; labels only, never source reasons or screens.
 FIELDS.update("""emulation_evidence emulation_context schema candi attempted completed cycles
@@ -149,17 +154,42 @@ def validate_emulation(v):
 
 
 # Cross-platform diagnostic evidence v2. No raw strings or memory payloads.
-FIELDS.update("diagnostic_evidence artifacts terminal_fault recent_pcs session_mode last_operation primary_reason cleanup child_exit_code forced_termination usb_release protocol_cleanup startup_result startup_complete query_record_verified installed_record_verified channel_cleanup usb_closed fresh_dh_exchanges vehicle_tx report.json crash.json session-end.json host-performance.json connection-evidence.json cleanup-evidence.json result.json".split())
-EVIDENCE_ARTIFACTS={'report.json','crash.json','session-end.json','host-performance.json','connection-evidence.json','cleanup-evidence.json','result.json'}
+FIELDS.update("diagnostic_evidence artifacts terminal_fault recent_pcs session_mode last_operation primary_reason cleanup child_exit_code forced_termination usb_release protocol_cleanup startup_result startup_complete query_record_verified installed_record_verified channel_cleanup usb_closed fresh_dh_exchanges vehicle_tx host_transport report.json crash.json session-end.json host-performance.json connection-evidence.json cleanup-evidence.json result.json host-release.json".split())
+EVIDENCE_ARTIFACTS={'report.json','crash.json','session-end.json','host-performance.json','connection-evidence.json','cleanup-evidence.json','result.json','host-release.json'}
 EVIDENCE_ADAPTERS={'chipsoft','nano','mdi','mongoose','obdlink','vlinker','offline','unknown'}
+HOST_TRANSPORT_TIMING_KEYS={'connect_started_elapsed_ms','prior_confirmed_release_elapsed_ms','release_to_connect_ms','first_probe_write_elapsed_ms','first_vehicle_write_elapsed_ms','confirmed_release_elapsed_ms'}
+def validate_host_transport(t):
+    allowed={'bluetooth_release','protocol_cleanup','child_exit_code','process_dead','forced_termination','security_transport_retained','workflow_qualified','timing'}
+    if not isinstance(t,dict) or set(t)-allowed:
+        raise ValueError('Invalid host transport evidence')
+    if 'bluetooth_release' in t and t['bluetooth_release'] not in ('succeeded','failed','unknown','retained_for_security'):
+        raise ValueError('Invalid bluetooth release status')
+    if 'protocol_cleanup' in t and t['protocol_cleanup'] not in ('succeeded','failed','unknown'):
+        raise ValueError('Invalid host transport cleanup status')
+    if 'child_exit_code' in t and (type(t['child_exit_code']) is not int or not -2147483648<=t['child_exit_code']<=2147483647):
+        raise ValueError('Invalid host transport exit code')
+    for k in ('process_dead','forced_termination','security_transport_retained','workflow_qualified'):
+        if k in t and type(t[k]) is not bool:
+            raise ValueError('Invalid host transport boolean')
+    if 'timing' in t:
+        tm=t['timing']
+        if not isinstance(tm,dict) or set(tm)-(HOST_TRANSPORT_TIMING_KEYS|{'clock'}):
+            raise ValueError('Invalid host transport timing')
+        if 'clock' in tm and tm['clock']!='android_elapsed_realtime':
+            raise ValueError('Invalid host transport clock')
+        for k in HOST_TRANSPORT_TIMING_KEYS & tm.keys():
+            if tm[k] is not None and (type(tm[k]) is not int or not 0<=tm[k]<=2**53):
+                raise ValueError('Invalid host transport timing value')
+
 def validate_diagnostic(e):
-    if not isinstance(e,dict) or set(e)-{'schema','adapter','artifacts','attempt_id','session_mode','last_operation','primary_reason','cleanup','terminal_fault','startup_result'} or type(e.get('schema')) is not int or e['schema']!=2 or e.get('adapter') not in EVIDENCE_ADAPTERS:
+    if not isinstance(e,dict) or set(e)-{'schema','adapter','artifacts','attempt_id','session_mode','last_operation','primary_reason','cleanup','terminal_fault','startup_result','host_transport'} or type(e.get('schema')) is not int or e['schema']!=2 or e.get('adapter') not in EVIDENCE_ADAPTERS:
         raise ValueError('Invalid diagnostic evidence')
     artifacts=e.get('artifacts')
     if not isinstance(artifacts,dict) or set(artifacts)-EVIDENCE_ARTIFACTS or any(v not in ('available','missing','unreadable','oversize','invalid') for v in artifacts.values()):raise ValueError('Invalid artifact availability')
     if 'attempt_id' in e and (not isinstance(e['attempt_id'],str) or not re.fullmatch(r'[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}',e['attempt_id'])):raise ValueError('Invalid diagnostic attempt')
     for key,allowed in {'session_mode':{'offline','read_only','full_native','security_seeds','unknown'},'last_operation':{'connection','vin','dtc_read','dtc_clear','ecu_info','engine_data','security','original_menus','manual_input','unknown'},'primary_reason':{'NONE','NO_ADAPTER','MULTIPLE_ADAPTERS','PERMISSION_DENIED','DISCONNECTED','TIMEOUT','IO_ERROR','PROTOCOL_OR_PROCESS_ERROR','VIN_UNAVAILABLE','CLEANUP_FAILED','USER_STOP','SETUP_REQUIRED'}}.items():
         if key in e and (not isinstance(e[key],str) or e[key] not in allowed):raise ValueError('Invalid diagnostic label')
+    if 'host_transport' in e: validate_host_transport(e['host_transport'])
     if 'terminal_fault' in e:
         f=e['terminal_fault']
         if not isinstance(f,dict) or set(f)-{'pc','recent_pcs'}:raise ValueError('Invalid fault evidence')
@@ -379,8 +409,8 @@ def validate(value, depth=0):
         if 'panic_location' in value:
             validate_panic_location(value['panic_location'])
         for key, child in value.items():
-            # Identity containers and panic_location are validated strictly above.
-            if key not in IDENTITY_CONTAINERS and key not in ('panic_location','mdi_outcome','native_cleanup'):
+            # Identity containers and strictly validated objects are checked above.
+            if key not in IDENTITY_CONTAINERS and key not in ('panic_location','mdi_outcome','native_cleanup','host_transport'):
                 validate(child, depth + 1)
     elif isinstance(value, list):
         if len(value) > 40:

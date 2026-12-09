@@ -28,8 +28,9 @@ public final class MdiReportInstrumentedTest extends Instrumentation {
             Files.write(new File(nativeDir,"report.json").toPath(),("{\"status\":\"incomplete\",\"exit_code\":3,\"reason\":\""+secret+"\"}").getBytes("UTF-8"));
             Files.write(new File(root,"native-process-private.log").toPath(),("ERROR MDI serial discovery timed out "+secret+"\n").getBytes("UTF-8"));
             Files.write(new File(nativeDir,"tech2.log").toPath(),("ERROR "+secret+"\n").getBytes("UTF-8"));
-            JSONObject safe=new JSONObject().put("schema",1).put("stage","adapter_identity").put("failure_category","mdi_discovery_timeout").put("native_launched",false).put("discovery_elapsed_ms",8000).put("child_exit_code",JSONObject.NULL).put("transport_cleanup_ok",true).put("serial",secret);
+            JSONObject safe=new JSONObject().put("schema",1).put("stage","handshake").put("failure_category","mdi_management_bootstrap_failed").put("management_reason","pdu_already_running").put("management_acknowledged",false).put("pdu_version","2.5.33.154").put("native_launched",false).put("discovery_elapsed_ms",800).put("child_exit_code",JSONObject.NULL).put("transport_cleanup_ok",true).put("serial",secret);
             FirmwareStore.writeJson(new File(root,"mdi-outcome.json"),safe);
+            FirmwareStore.writeJson(new File(root,"host-release.json"),new JSONObject().put("schema",1).put("adapter","mdi").put("usb_release","succeeded").put("protocol_cleanup","succeeded"));
             FirmwareStore.writeJson(new File(getTargetContext().getFilesDir(),"last-emulator-health.json"),new JSONObject().put("reason","vehicle_network_failure").put("utc","2026-12-06T00:00:00Z").put("session_id",id));
             SessionDiagnostics.record(root,SessionDiagnostics.Event.START);SessionDiagnostics.record(nativeDir,SessionDiagnostics.Event.EXPECTED_STOP);
             JSONObject report=SupportReports.collect(getTargetContext(),"Synthetic MDI evidence test");
@@ -38,15 +39,22 @@ public final class MdiReportInstrumentedTest extends Instrumentation {
             JSONObject session=null;JSONArray runs=report.getJSONArray("recent_sessions");for(int i=0;i<runs.length();i++)if(runs.getJSONObject(i).optString("session_id").equals(id))session=runs.getJSONObject(i);
             check(session!=null,"MDI session missing");
             check(session.getJSONObject("emulator_outcome").getInt("exit_code")==3,"Native outcome not found in child directory");
-            check(session.getJSONObject("mdi_outcome").getString("failure_category").equals("mdi_discovery_timeout"),"MDI stage summary missing");
+            JSONObject mdiOut=session.getJSONObject("mdi_outcome");
+            check(mdiOut.getString("failure_category").equals("mdi_management_bootstrap_failed"),"MDI stage summary missing");
+            check(mdiOut.getString("management_reason").equals("pdu_already_running"),"MDI management subreason missing");
+            check(mdiOut.getString("pdu_version").equals("2.5.33.154"),"MDI PDU version missing");
+            check(!mdiOut.getBoolean("management_acknowledged"),"MDI management ack flag missing");
             check(session.getJSONArray("diagnostic_events").length()>=2,"Root/child lifecycle events not merged");
             check(session.getJSONObject("diagnostic_evidence").getJSONObject("artifacts").getString("report.json").equals("available"),"Native artifact availability lost");
+            check(session.getJSONObject("diagnostic_evidence").getJSONObject("artifacts").getString("host-release.json").equals("available"),"Host release artifact availability lost");
             check(session.getJSONArray("logs").length()==2,"Root/private and native logs not both summarized");
             check(DiagnosticEvidence.outputDirectory(root).equals(nativeDir),"Health heartbeat path must still resolve native output");
             MdiSessionOutcome pre=new MdiSessionOutcome(1,null,safe),child=new MdiSessionOutcome(1,new JSONObject().put("process_exit",3));
             check(!pre.nativeLaunched&&pre.exitCode==null&&pre.failed,"Carrier exit fabricated a child exit");
+            check(pre.managementReason.equals("pdu_already_running"),"Management subreason not propagated to outcome");
+            check(MdiSessionOutcome.failureMessage(pre.failureCategory,pre.managementReason).contains("PDU already running"),"Management subreason not shown in UI headline");
             check(child.nativeLaunched&&child.exitCode==3&&child.failed,"Firmware child exit lost");
-            check(!MdiSessionOutcome.failureMessage(secret).contains(secret),"Arbitrary native message escaped into UI");
+            check(!MdiSessionOutcome.failureMessage(secret,secret).contains(secret),"Arbitrary native message escaped into UI");
             for(int status:new int[]{400,413,429,500,503}){
                 Reply reply=new Reply();reply.status=status;
                 try{SupportUpload.send("{}",reply);throw new AssertionError("HTTP error accepted");}

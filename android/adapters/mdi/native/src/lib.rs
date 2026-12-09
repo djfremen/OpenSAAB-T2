@@ -1163,8 +1163,10 @@ pub extern "system" fn Java_com_opensaab_usb_MdiNative_nativeRun(
     if !report["workflow"].is_object() {
         report["workflow"] = json!({});
     }
-    for key in ["stage", "failure_category", "native_launched"] {
-        report["workflow"][key] = safe[key].clone();
+    for key in ["stage", "failure_category", "native_launched", "management_reason", "management_acknowledged", "pdu_version"] {
+        if !safe[key].is_null() {
+            report["workflow"][key] = safe[key].clone();
+        }
     }
     if save(&dir.join("mdi-outcome.json"), &safe).is_err() {
         return 2;
