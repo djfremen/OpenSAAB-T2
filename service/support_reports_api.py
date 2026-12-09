@@ -3,6 +3,7 @@
 import datetime
 import hashlib
 import json
+import logging
 import re
 import secrets
 import threading
@@ -55,7 +56,7 @@ IOS_FAILURE_STAGES = {'unexpected_emulator_exit','emulator_heartbeat_missing','i
 FIELDS.update('''firmware_version session_id diagnostic_events event failure_category failure_categories
 category tail_line incident_relation orientation_start orientation_end pause_count resume_count'''.split())
 FIELDS.update('security_status auth_status freshness observed_utc status_utc'.split())
-DIAGNOSTIC_EVENTS = set('START EXPECTED_STOP UNEXPECTED_EXIT PAUSED RESUMED SECURITY_COLLECTION_REQUESTED SECURITY_PROCESS_REQUESTED SECURITY_IMPORTED RESTART_REQUESTED'.split())
+DIAGNOSTIC_EVENTS = set('WRITE_ACCESS_REQUESTED WRITE_ACCESS_DECLINED WRITE_ACCESS_CONSENTED WRITE_SESSION_STARTED UNSUPPORTED_OPERATION START EXPECTED_STOP UNEXPECTED_EXIT PAUSED RESUMED SECURITY_COLLECTION_REQUESTED SECURITY_PROCESS_REQUESTED SECURITY_IMPORTED RESTART_REQUESTED'.split())
 FAILURE_CATEGORIES = set('unclassified adapter_firmware_not_validated native_mode_mismatch usb_layout_not_validated usb_open_denied usb_interface_claim_failed usb_startup_drain_failed local_bridge_auth_failed usb_write_incomplete usb_read_detached local_bridge_disconnected command_policy_rejected firmware_missing adapter_status_error adapter_deadline adapter_reopen_required session_time_limit adapter_cleanup_incomplete adapter_startup_failed'.split())
 
 # MDI fixed-vocabulary outcome, validated independently from arbitrary report fields.
@@ -99,9 +100,10 @@ forced_stop submitter_notes_provided retained_sample_count samples_truncated max
 STOP_CODES = {'output_failure','adapter_failure','candi_stopped','instruction_budget','operator_or_deadline','operator_stop','guest_bootstrap_failure','guest_cpu_fault','link_unavailable','completed','unknown'}
 SCREEN_STAGES = {'link_unavailable','firmware_missing','vehicle_link_wait','main_menu','model_year','dtc_menu','diagnostics_menu','other_unknown'}
 CANDI_REASONS = {'unsupported_access','cpu_fault','instruction_budget','host_cancelled','none','unknown'}
-EMULATION_PROFILES = {'offline_research', 'offline_native', 'mxp_research'}
+EMULATION_PROFILES = {'offline_research', 'offline_native', 'mxp_research', 'mxp_native_read', 'mxp_clear_dtc', 'mxp_reset_counters', 'mxp_full_native', 'mxp_seeds'}
+FIELDS.update({'deadline_enforced','blocked_request_sent'})
 CANDI_NUMBERS = {'attempted','completed','cycles','pc','serial_rx_bytes','serial_rx_breaks','serial_tx_bytes','adapter_tx_confirmations','address','width'}
-END_REASONS = {'background_stop','user_stop','normal_stop','startup_failure','host_deadline','forced_stop','process_exit','exited','adapter_stopped','wake_rejected','unsupported_command','app_quit'}
+END_REASONS = {'unsupported_operation','background_stop','user_stop','normal_stop','startup_failure','host_deadline','forced_stop','process_exit','exited','adapter_stopped','wake_rejected','unsupported_command','app_quit'}
 END_NUMBERS = {'elapsed_ms','input_count','frame_count','last_input_elapsed_ms','last_frame_elapsed_ms'}
 def evidence_object(v, allowed, labels=None, numbers=(), booleans=()):
     if not isinstance(v, dict) or set(v) - set(allowed):
@@ -134,9 +136,11 @@ def validate_emulation(v):
             evidence_object(e['candi'], CANDI_NUMBERS|{'reason','native_uart','external_tx','access'}, {'reason':CANDI_REASONS,'access':{'read','write'}}, CANDI_NUMBERS, {'native_uart','external_tx'})
     if 'emulation_context' in v:
         e=v['emulation_context']
-        evidence_object(e, {'schema','session_id','profile','started_utc','engine_sha256','firmware_sha256','instruction_limit','deadline_ms','unavailable'}, {'profile':EMULATION_PROFILES}, {'schema','instruction_limit','deadline_ms'})
+        evidence_object(e, {'schema','session_id','profile','started_utc','engine_sha256','firmware_sha256','instruction_limit','deadline_ms','deadline_enforced','unavailable'}, {'profile':EMULATION_PROFILES}, {'schema','instruction_limit','deadline_ms'})
         if not e.get('unavailable') and (e.get('schema') != 1 or e.get('profile') not in EMULATION_PROFILES):
             raise ValueError('Invalid emulation context schema')
+        if 'deadline_enforced' in e and type(e['deadline_enforced']) is not bool:
+            raise ValueError('Invalid deadline flag')
         if 'engine_sha256' in e and (not isinstance(e['engine_sha256'],str) or not re.fullmatch('[a-f0-9]{64}',e['engine_sha256'])):
             raise ValueError('Invalid executable fingerprint')
         if 'firmware_sha256' in e:
@@ -149,7 +153,9 @@ def validate_emulation(v):
             except (ValueError,TypeError,AttributeError): raise ValueError('Invalid emulation timestamp')
     if 'session_end' in v:
         e=v['session_end']
-        evidence_object(e, END_NUMBERS|{'reason','exit_code','forced_stop','unavailable'}, {'reason':END_REASONS}, END_NUMBERS, {'forced_stop'})
+        evidence_object(e, END_NUMBERS|{'reason','exit_code','forced_stop','blocked_request_sent','unavailable'}, {'reason':END_REASONS}, END_NUMBERS, {'forced_stop'})
+        if 'blocked_request_sent' in e and (e.get('reason') != 'unsupported_operation' or e['blocked_request_sent'] is not False):
+            raise ValueError('Invalid blocked request evidence')
         if 'exit_code' in e and type(e['exit_code']) is not int: raise ValueError('Invalid process exit code')
 
 
@@ -453,6 +459,8 @@ def parse_report(body):
     return json.dumps(report, ensure_ascii=True, sort_keys=True, separators=(',', ':')).encode()
 
 REPORT_PREFIX = 'support-reports/v1/'
+PROBE_PREFIX = 'support-probes/v1/'
+REJECTION_PREFIX = 'metrics/support-rejections/v1/'
 INDEX_PREFIX = 'support-index/v1/'
 SUBMISSION_PREFIX = 'support-submissions/v1/'
 MANIFEST_KEY = 'support-manifests/v1/trusted.json'
@@ -650,6 +658,7 @@ class Limits:
 def make_router(storage, bucket, admin_token, manifest_source=None, manifest_ttl=600.0):
     router = APIRouter()
     limits = Limits()
+    probe_limits = Limits()
     cache = {'at': None, 'manifest': {}, 'status': 'unavailable'}
     cache_lock = threading.Lock()
 
@@ -691,11 +700,11 @@ def make_router(storage, bucket, admin_token, manifest_source=None, manifest_ttl
         except Exception:
             pass
 
-    def save(body, uploader_status='absent', uploader=None):
+    def save(body, uploader_status='absent', uploader=None, probe=False):
         client = configured()
         digest = hashlib.sha256(body).hexdigest()
         report_id = 'OS-' + digest[:24]
-        key = REPORT_PREFIX + report_id + '.json'
+        key = (PROBE_PREFIX if probe else REPORT_PREFIX) + report_id + '.json'
         # Content-addressed key: retrying the same frozen report keeps its number.
         try:
             client.put_object(Bucket=bucket(), Key=key, Body=body,
@@ -705,32 +714,89 @@ def make_router(storage, bucket, admin_token, manifest_source=None, manifest_ttl
                 raise RuntimeError('Storage verification failed')
         except Exception:
             raise HTTPException(503, 'Report was not confirmed; keep your local copy and retry') from None
-        record_sidecars(client, report_id, body, uploader_status, uploader)
+        if not probe:
+            record_sidecars(client, report_id, body, uploader_status, uploader)
         return {'report_id': report_id, 'stored': True}
 
-    @router.post('/api/support/reports', status_code=201)
-    async def upload(request: Request):
+    # Bounded per-minute counters: no body, body hash, IP, user agent, unknown
+    # field names or exception text. Client claims are deliberately labelled.
+    rejection_lock = threading.Lock()
+    rejection_window = {'minute': '', 'counts': {}, 'instance': secrets.token_hex(8)}
+
+    def record_rejection(reason, status, claimed=None):
+        now = _utc_now()
+        minute = now[:16]
+        platform, version = 'unknown', 'unknown'
+        if isinstance(claimed, dict):
+            if claimed.get('app') in ANDROID_APPS:
+                platform = 'android'
+            elif claimed.get('app') == IOS_APP:
+                platform = 'ios'
+            elif claimed.get('app') == DESKTOP_APP and claimed.get('platform') in ('macos', 'windows', 'linux'):
+                platform = claimed['platform']
+            v = claimed.get('version')
+            if isinstance(v, str) and re.fullmatch(r'[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?:-(?:preview|headunit|ecm-preview|support)\.[0-9]{1,4})?', v):
+                version = v
+        with rejection_lock:
+            if rejection_window['minute'] != minute:
+                rejection_window.update(minute=minute, counts={})
+            counts = rejection_window['counts']
+            key = (reason, status, platform, version)
+            if key not in counts and len(counts) >= 64:
+                key = (reason, status, 'unknown', 'unknown')
+            counts[key] = min(counts.get(key, 0) + 1, 2**31-1)
+            event = {'schema': 1, 'minute_utc': minute + ':00Z', 'updated_utc': now,
+                     'counts': [{'reject_reason_code': k[0], 'http_status': k[1],
+                                 'claimed_platform': k[2], 'claimed_app_version': k[3], 'count': n}
+                                for k, n in sorted(counts.items())]}
+            try:
+                client = storage()
+                if client is None or not bucket():
+                    raise RuntimeError()
+                _put_json(client, bucket(), REJECTION_PREFIX + minute.replace(':', '').replace('T', '/') +
+                          '/' + rejection_window['instance'] + '.json', event)
+            except Exception:
+                # Safe fallback; telemetry never changes the original HTTP outcome.
+                logging.getLogger(__name__).warning(json.dumps({'event': 'support_rejection_metric_unavailable',
+                    'reject_reason_code': reason, 'http_status': status}))
+
+    async def receive(request, probe=False):
+        async def reject(reason, status, detail, claimed=None):
+            if not probe:
+                await run_in_threadpool(record_rejection, reason, status, claimed)
+            raise HTTPException(status, detail)
+        (probe_limits if probe else limits).accept(request.client.host if request.client else 'unknown')
         if request.headers.get('X-OpenSAAB-Consent') != 'support-report-v1':
-            raise HTTPException(400, 'Review and confirm the report before sending')
+            return await reject('missing_consent', 400, 'Review and confirm the report before sending')
         if request.headers.get('content-type', '').split(';')[0].strip() != 'application/json':
-            raise HTTPException(415, 'Expected a JSON report')
-        # Edge-provided addresses are intentionally not trusted as authentication.
-        # Limits are process-local and conservative; no address is stored in R2.
-        limits.accept(request.client.host if request.client else 'unknown')
+            return await reject('unsupported_media_type', 415, 'Expected a JSON report')
         body = bytearray()
         async for chunk in request.stream():
             body.extend(chunk)
             if len(body) > MAX_BYTES:
-                raise HTTPException(413, 'Report is too large')
+                return await reject('too_large', 413, 'Report is too large')
         try:
             clean = parse_report(bytes(body))
         except (ValueError, TypeError, RecursionError):
-            raise HTTPException(400, 'Invalid support report') from None
+            claimed = None
+            try:
+                claimed = json.loads(body)
+            except (ValueError, UnicodeError, RecursionError):
+                pass
+            return await reject('invalid_report', 400, 'Invalid support report', claimed)
         if len(clean) > MAX_BYTES:
-            raise HTTPException(413, 'Report is too large')
-        # Uploader identity is send-time metadata, kept outside the frozen report bytes.
+            return await reject('too_large', 413, 'Report is too large')
         uploader_status, uploader = parse_uploader(request.headers.get(UPLOADER_HEADER))
-        return await run_in_threadpool(save, clean, uploader_status, uploader)
+        return await run_in_threadpool(save, clean, uploader_status, uploader, probe)
+
+    @router.post('/api/support/reports', status_code=201)
+    async def upload(request: Request):
+        return await receive(request)
+
+    @router.post('/api/admin/support/probes', status_code=201)
+    async def probe(request: Request):
+        require_admin(request)
+        return await receive(request, probe=True)
 
     def require_admin(request):
         expected = admin_token()

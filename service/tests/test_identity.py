@@ -402,7 +402,7 @@ class Identity(unittest.TestCase):
             with self.subTest(i=i):
                 self.setUp()
                 self.assertEqual(400, self.send(report).status_code)
-                self.assertFalse(self.store.objects)
+                self.assertFalse([k for k in self.store.objects if not k.startswith("metrics/support-rejections/v1/")])
 
     def test_bad_uploader_header_is_recorded_as_invalid_without_content(self):
         for raw in ['not json', json.dumps(app('0.1', REV_B, APK_B, vin='private')), 'x' * 2000,
@@ -456,7 +456,7 @@ class Identity(unittest.TestCase):
     def test_report_failure_writes_no_sidecars(self):
         self.setUp(store=Store(fail_prefixes=('support-reports/',)))
         self.assertEqual(503, self.send(self.a_to_b_report()).status_code)
-        self.assertFalse(self.store.objects)
+        self.assertFalse([k for k in self.store.objects if not k.startswith("metrics/support-rejections/v1/")])
 
 
 if __name__ == '__main__':

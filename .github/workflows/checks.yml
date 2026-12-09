@@ -19,3 +19,7 @@ jobs:
         run: JAVA_HOME="$JAVA_HOME_17_X64" python3 scripts/android/test-request-gate.py
       - name: Android build architecture isolation
         run: python3 scripts/android/test-build-profiles.py
+      - name: Private support intake schema, telemetry and probe regressions
+        run: |
+          python3 -m pip install fastapi==0.116.1 httpx==0.28.1
+          python3 -m unittest discover -s service/tests -p 'test_*.py'

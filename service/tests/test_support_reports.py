@@ -141,7 +141,7 @@ class Reports(unittest.TestCase):
         for extra in invalid:
             with self.subTest(extra=extra):
                 self.assertEqual(400, self.send(dict(self.report, recent_sessions=[extra])).status_code)
-        self.assertFalse(self.store.objects)
+        self.assertFalse([k for k in self.store.objects if not k.startswith("metrics/support-rejections/v1/")])
 
     def test_evidence_v2_round_trip_and_privacy(self):
         evidence={'schema':2,'adapter':'nano','artifacts':{'crash.json':'available','report.json':'missing','cleanup-evidence.json':'missing'},
@@ -193,7 +193,7 @@ class Reports(unittest.TestCase):
         result=self.send()
         self.assertEqual(503,result.status_code)
         self.assertNotIn('private server detail',result.text)
-        self.assertFalse(self.store.objects)
+        self.assertFalse([k for k in self.store.objects if not k.startswith("metrics/support-rejections/v1/")])
     def test_no_ephemeral_fallback(self):
         app=FastAPI();app.include_router(make_router(lambda:None,lambda:'',lambda:'test'))
         self.assertEqual(503,TestClient(app).post('/api/support/reports',json=self.report,headers=self.headers).status_code)

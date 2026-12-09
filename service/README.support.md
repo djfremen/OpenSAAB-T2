@@ -27,3 +27,36 @@ Claims match a trusted release manifest only when its recorded hashes/version/re
 The operations brief excludes logs, stacks, descriptions and panic locations. The private fingerprint triage job must accept both stored report formats before format-2 clients ship; older `0.1.0-cloud.3` code rejected format 2. Its `0.1.0-cloud.4` compatibility update preserves grouping and keeps identity containers out of model prompts. Its recurring execution remains a separate deployment/capacity decision.
 
 Keep admin routes private and authenticated; do not open the production admin surface to run backfill. Verify .92-shaped format-1/2 uploads, old receipt stability, iOS/desktop acceptance, malformed identity/panic rejection, service health and unchanged public website/security behavior before declaring a rollout complete. Retain synthetic test receipts separately from user incidents.
+
+
+## Intake reliability candidate 0.2.30-support.2 (source only)
+
+Invalid payloads remain HTTP 400. A bounded per-process minute counter is stored
+at `metrics/support-rejections/v1/YYYY-MM-DD/HHMM/<instance>.json` in the private
+support bucket. Rows contain a fixed rejection code, status, constrained claimed
+platform/version and count. No rejected body, hash, address, header, field name
+or exception text is stored. Unknown claims stay `unknown`; at most 68 groups
+are retained per minute. Storage failure preserves the HTTP response and emits
+only a fixed safe fallback event. Existing admission limits also bound rejected
+requests; rate-limited requests and failures before the request reaches intake
+are outside these counters.
+
+Run deploy smoke probes through `POST /api/admin/support/probes` with the existing
+administrator bearer credential and the normal reviewed-report consent header.
+It uses the same parser and confirmed-write verification as reports but writes
+only `support-probes/v1/`; it creates no incident/index/submission sidecars and
+has separate admission limits. A public `X-OpenSAAB-Probe` header changes nothing.
+Historical report objects remain immutable; do not move past synthetic reports.
+
+The watchdog source candidate reads these minute counters and alerts on at least
+three `invalid_report` rejections in 15 minutes. Deploying either source alone
+does not establish end-to-end telemetry. Validate both exact deployments before
+claiming live monitoring coverage. No deployment is performed by these tests.
+
+The canonical shared contract and generated-client gate are
+`OpenSAAB/emulator/ui/support-report-schema.json` and
+`OpenSAAB/scripts/support/check_contract.py`. It executes actual Android Java
+serializers with host-only OS fixtures and the shared Rust collector, then
+checks schema, intake parser and a confirmed in-memory storage round-trip.
+Native iOS dispatch has an additional host test. Host tests do not qualify
+installed applications, native libraries, adapters or vehicle workflows.
