@@ -66,6 +66,7 @@ public final class ConnectionAttempt {
             ?Reason.TIMEOUT:e instanceof java.io.IOException?Reason.IO_ERROR:Reason.PROTOCOL_OR_PROCESS_ERROR);
     }
     public synchronized boolean failed(){return outcome==Outcome.FAILED;}
+    public String id(){return id;}
     private long elapsed(){return Math.max(0,SystemClock.elapsedRealtime()-began);}
     private synchronized void save() {
         try {

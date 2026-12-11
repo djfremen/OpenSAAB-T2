@@ -14,6 +14,7 @@ p.add_argument('--crash-details-only',action='store_true')
 p.add_argument('--evidence-only',action='store_true')
 p.add_argument('--review-only',action='store_true')
 p.add_argument('--advisories',action='store_true',help='MDI evidence and persistent report-receipt regressions; no hardware/network')
+p.add_argument('--usb-tracking',action='store_true',help='USB startup journal, privacy and report integration; synthetic events only')
 p.add_argument('--security-only',action='store_true')
 p.add_argument('--nano-reboot',action='store_true')
 p.add_argument('--guided-context',action='store_true')
@@ -41,6 +42,7 @@ def run(*args,capture=False):
 suites=['SupportReportInstrumentedTest','EmulatorHealthInstrumentedTest','SecurityAccessInstrumentedTest','SecuritySessionInstrumentedTest']
 if a.lifecycle:suites.append('ReportLifecycleInstrumentedTest')
 suites.extend(['ReportReviewInstrumentedTest','NativeLcdPumpInstrumentedTest','SessionEndInstrumentedTest'])
+if a.usb_tracking:suites=['UsbTrackingInstrumentedTest','MdiReportInstrumentedTest','ReportReviewInstrumentedTest']
 if a.crash_details_only:suites=['CrashDetailsInstrumentedTest']
 if a.evidence_only:suites=['DiagnosticEvidenceInstrumentedTest']
 if a.review_only:suites=['ReportReviewInstrumentedTest']
@@ -111,6 +113,9 @@ try:
   (out/(suite+'.txt')).write_text(result.stdout+'\n'+result.stderr)
   print(result.stdout)
   if 'PASS:' not in result.stdout or 'INSTRUMENTATION_CODE: -1' not in result.stdout:raise SystemExit(suite+' failed')
+  if suite=='UsbTrackingInstrumentedTest':
+   for name in ('usb-tracking-fixture.json','usb-report-fixture.json'):
+    with (out/name).open('wb') as evidence:subprocess.run([str(x) for x in [*adb,'exec-out','run-as',package,'cat','files/'+name]],check=True,env=env,stdout=evidence)
   if a.crash_details_only:
    with (out/'chipsoft-compatibility-test.png').open('wb') as image:
     subprocess.run([str(x) for x in [*adb,'exec-out','run-as',package,'cat','files/chipsoft-compatibility-test.png']],check=True,env=env,stdout=image)

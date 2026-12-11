@@ -59,6 +59,7 @@ public final class MdiUsbActivity extends Activity {
             long epoch=i.getLongExtra("request_epoch",-1);
             if(!requests.pending(epoch))return;
             permissionPending=false;
+            UsbStartupTracking.permission(UsbStartupTracking.Event.PERMISSION_RESULT,device,trackingAttempt(),device!=null&&manager.hasPermission(device));
             if(startupGrant!=null){
                 requests.consume(epoch);
                 UsbDevice current=startupPermissionDevice==null?null:manager.getDeviceList().get(startupPermissionDevice.getDeviceName());
@@ -168,12 +169,14 @@ public final class MdiUsbActivity extends Activity {
         if(selected==null){setMessage("Selected adapter disconnected · return and Refresh");return;}
         identity=null;frameSeen=false;stopping=false;detached=false;observedPhase="";
         attempt=new ConnectionAttempt(this,ConnectionAttempt.Adapter.MDI);attempt.device(selected.getVendorId(),selected.getProductId());
+        track(UsbStartupTracking.Event.ATTEMPT_START,selected);
+        UsbStartupTracking.permission(UsbStartupTracking.Event.PERMISSION_CHECK,selected,trackingAttempt(),manager.hasPermission(selected));
         long epoch=requests.begin();
         if(manager.hasPermission(selected)){begin(selected,epoch);return;}
         permissionPending=true;attempt.stage(ConnectionAttempt.Stage.PERMISSION);setMessage("Allow OpenSAAB to access the MDI USB adapter");
         Intent grant=new Intent(permission).setPackage(getPackageName()).putExtra("request_epoch",epoch);
         PendingIntent pending=PendingIntent.getBroadcast(this,(int)epoch,grant,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-        manager.requestPermission(selected,pending);
+        track(UsbStartupTracking.Event.PERMISSION_REQUEST,selected);manager.requestPermission(selected,pending);
     }
     private void begin(UsbDevice device,long epoch){
         if(!foreground||closed||!requests.consume(epoch)||!OWNED.compareAndSet(false,true))return;
@@ -188,6 +191,7 @@ public final class MdiUsbActivity extends Activity {
         if(!in||!out)throw new IOException("Unsupported MDI USB endpoints");
     }
     private void awaitStartupPermission(UsbDevice device)throws Exception {
+        UsbStartupTracking.permission(UsbStartupTracking.Event.PERMISSION_CHECK,device,trackingAttempt(),manager.hasPermission(device));
         if(manager.hasPermission(device))return;
         StartupGrant grant=new StartupGrant();
         ui.post(()->{
@@ -196,7 +200,7 @@ public final class MdiUsbActivity extends Activity {
             long epoch=requests.begin();
             Intent intent=new Intent(permission).setPackage(getPackageName()).putExtra("request_epoch",epoch);
             setMessage("Allow OpenSAAB to access the restarted MDI USB adapter");
-            try{manager.requestPermission(device,PendingIntent.getBroadcast(this,(int)epoch,intent,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT));}
+            try{track(UsbStartupTracking.Event.PERMISSION_REQUEST,device);manager.requestPermission(device,PendingIntent.getBroadcast(this,(int)epoch,intent,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT));}
             catch(Exception unavailable){grant.done.countDown();}
         });
         try{
@@ -205,17 +209,21 @@ public final class MdiUsbActivity extends Activity {
             if(!grant.allowed||stopping||closed)throw new IOException("MDI USB permission unavailable after restart");
         }finally{ui.post(()->{if(startupGrant==grant){requests.cancel();startupGrant=null;startupPermissionDevice=null;permissionPending=false;update();}});}
     }
+    private String trackingAttempt(){return attempt==null?null:attempt.id();}
+    private void track(UsbStartupTracking.Event event,UsbDevice device){UsbStartupTracking.record(event,device,trackingAttempt(),null);}
     private void selectConfiguration(UsbDevice device,UsbDeviceConnection opened,MdiUsbConfiguration.Trace configuration,boolean reinitialize)throws IOException {
         MdiUsbConfiguration.select(new MdiUsbConfiguration.Port(){
             public int configuration()throws IOException{
-                byte[] value=new byte[1];if(opened.controlTransfer(0x80,8,0,0,value,1,1000)!=1)throw new IOException("MDI USB configuration read unavailable");return value[0]&255;
+                track(UsbStartupTracking.Event.CONFIG_READ,device);byte[] value=new byte[1];int count=opened.controlTransfer(0x80,8,0,0,value,1,1000);
+                UsbStartupTracking.operation(UsbStartupTracking.Event.CONFIG_READ,device,trackingAttempt(),"configuration_value",count==1?value[0]&255:-1,count);
+                if(count!=1)throw new IOException("MDI USB configuration read unavailable");return value[0]&255;
             }
             private UsbConfiguration configuration(int id){for(int n=0;n<device.getConfigurationCount();n++)if(device.getConfiguration(n).getId()==id)return device.getConfiguration(n);return null;}
             private UsbInterface usbInterface(int id){UsbConfiguration active=configuration(configuration.before);if(active!=null)for(int n=0;n<active.getInterfaceCount();n++)if(active.getInterface(n).getId()==id)return active.getInterface(n);return null;}
-            public int select(int id){return configuration(id)==null?22:MdiNative.nativeSelectConfiguration(opened.getFileDescriptor(),id);}
+            public int select(int id){UsbStartupTracking.result(UsbStartupTracking.Event.CONFIG_SELECT,device,trackingAttempt(),"requested_configuration",id);int error=configuration(id)==null?22:MdiNative.nativeSelectConfiguration(opened.getFileDescriptor(),id);UsbStartupTracking.operation(UsbStartupTracking.Event.CONFIG_SELECT,device,trackingAttempt(),"requested_configuration",id,error);return error;}
             public int[] interfaces(int id)throws IOException{UsbConfiguration active=configuration(id);if(active==null)throw new IOException("MDI active USB configuration unavailable");int[] ids=new int[active.getInterfaceCount()];for(int n=0;n<ids.length;n++)ids[n]=active.getInterface(n).getId();return ids;}
-            public boolean claim(int id){UsbInterface x=usbInterface(id);return x!=null&&opened.claimInterface(x,true);}
-            public int release(int id){return usbInterface(id)==null?22:MdiNative.nativeReleaseForConfiguration(opened.getFileDescriptor(),id);}
+            public boolean claim(int id){UsbStartupTracking.result(UsbStartupTracking.Event.CONFIG_INTERFACE_CLAIM,device,trackingAttempt(),"interface_id",id);UsbInterface x=usbInterface(id);boolean ok=x!=null&&opened.claimInterface(x,true);UsbStartupTracking.operation(UsbStartupTracking.Event.CONFIG_INTERFACE_CLAIM,device,trackingAttempt(),"interface_id",id,ok?0:-1);return ok;}
+            public int release(int id){UsbStartupTracking.result(UsbStartupTracking.Event.CONFIG_INTERFACE_RELEASE,device,trackingAttempt(),"interface_id",id);int error=usbInterface(id)==null?22:MdiNative.nativeReleaseForConfiguration(opened.getFileDescriptor(),id);UsbStartupTracking.operation(UsbStartupTracking.Event.CONFIG_INTERFACE_RELEASE,device,trackingAttempt(),"interface_id",id,error);return error;}
             public boolean stopped(){return stopping||closed;}
         },2,configuration,reinitialize);
     }
@@ -242,6 +250,7 @@ public final class MdiUsbActivity extends Activity {
             keyPump=new InteractiveKeyPump(new File(nativeDirectory,"native-key.txt"),e->ui.post(()->setMessage("Firmware input unavailable")));
             if(stopping)keyPump.cancel();
             File output=nativeDirectory,sessionRoot=directory;ui.post(()->{if(!closed){health.begin(sessionRoot);lcdPump.setDirectory(output);}});
+            track(UsbStartupTracking.Event.PROFILE_CHECK,device);
             UsbConfiguration cfg=null;
             for(int n=0;n<device.getConfigurationCount();n++)if(device.getConfiguration(n).getId()==2)cfg=device.getConfiguration(n);
             if(cfg==null)throw new IOException("Unsupported MDI USB configuration");
@@ -253,7 +262,8 @@ public final class MdiUsbActivity extends Activity {
             if(control==null||data==null)throw new IOException("Unsupported MDI USB interface profile");
             checkDataEndpoints(data);
             if(stopping)throw new IOException("Stopped before USB open");
-            attempt.stage(ConnectionAttempt.Stage.USB_OPEN);connection=manager.openDevice(device);
+            attempt.stage(ConnectionAttempt.Stage.USB_OPEN);track(UsbStartupTracking.Event.USB_OPEN,device);connection=manager.openDevice(device);
+            UsbStartupTracking.result(UsbStartupTracking.Event.USB_OPEN,device,trackingAttempt(),"result_code",connection==null?-1:0);
             if(connection==null)throw new IOException("MDI USB open failed");
             attempt.stage(ConnectionAttempt.Stage.USB_CONFIGURATION);
             settlingUsb=true;
@@ -261,7 +271,7 @@ public final class MdiUsbActivity extends Activity {
             if(configuration.changed||configuration.reinitialized){
                 // Release the pre-switch descriptor before waiting. The replacement
                 // must be unique, same VID/PID, stable, and independently permitted.
-                connection.close();connection=null;
+                connection.close();connection=null;track(UsbStartupTracking.Event.USB_CLOSED,device);track(UsbStartupTracking.Event.STARTUP_WAIT,device);
                 ui.post(()->setMessage("Waiting for MDI USB startup to settle"));
                 startup=MdiUsbStartup.await(new MdiUsbStartup.Port(){
                     public long now(){return SystemClock.elapsedRealtime();}
@@ -271,12 +281,12 @@ public final class MdiUsbActivity extends Activity {
                 },usbKey(device));
                 device=manager.getDeviceList().get(startup.device.name);
                 if(device==null||!usbKey(device).same(startup.device))throw new IOException("MDI USB changed after startup settling");
-                selected=device;
+                selected=device;track(UsbStartupTracking.Event.STARTUP_READY,device);
                 final String settledName=device.getDeviceName();ui.post(()->getIntent().putExtra("usb_device_name",settledName));
                 if(stopping||closed)throw new IOException("Stopped before restarted MDI permission");
                 awaitStartupPermission(device);
                 if(stopping||closed)throw new IOException("Stopped before restarted MDI USB open");
-                connection=manager.openDevice(device);if(connection==null)throw new IOException("Restarted MDI USB open failed");
+                track(UsbStartupTracking.Event.USB_OPEN,device);connection=manager.openDevice(device);UsbStartupTracking.result(UsbStartupTracking.Event.USB_OPEN,device,trackingAttempt(),"result_code",connection==null?-1:0);if(connection==null)throw new IOException("Restarted MDI USB open failed");
                 reopenedConfiguration=new MdiUsbConfiguration.Trace();selectConfiguration(device,connection,reopenedConfiguration,false);
                 UsbConfiguration active=null;for(int n=0;n<device.getConfigurationCount();n++)if(device.getConfiguration(n).getId()==2)active=device.getConfiguration(n);
                 control=null;data=null;
@@ -288,11 +298,11 @@ public final class MdiUsbActivity extends Activity {
             if(attached()==null)throw new IOException("MDI USB disconnected before protocol startup");
             if(stopping)throw new IOException("Stopped before MDI interface claim");
             attempt.stage(ConnectionAttempt.Stage.INTERFACE_CLAIM);
-            cc=connection.claimInterface(control,true);if(!cc)throw new IOException("MDI control interface unavailable");
+            UsbStartupTracking.result(UsbStartupTracking.Event.INTERFACE_CLAIM,device,trackingAttempt(),"interface_id",control.getId());cc=connection.claimInterface(control,true);UsbStartupTracking.operation(UsbStartupTracking.Event.INTERFACE_CLAIM,device,trackingAttempt(),"interface_id",control.getId(),cc?0:-1);if(!cc)throw new IOException("MDI control interface unavailable");
             if(stopping)throw new IOException("Stopped before MDI interface claim");
-            dc=connection.claimInterface(data,true);if(!dc)throw new IOException("MDI data interface unavailable");
+            UsbStartupTracking.result(UsbStartupTracking.Event.INTERFACE_CLAIM,device,trackingAttempt(),"interface_id",data.getId());dc=connection.claimInterface(data,true);UsbStartupTracking.operation(UsbStartupTracking.Event.INTERFACE_CLAIM,device,trackingAttempt(),"interface_id",data.getId(),dc?0:-1);if(!dc)throw new IOException("MDI data interface unavailable");
             if(stopping)throw new IOException("Stopped before MDI transport start");
-            attempt.stage(ConnectionAttempt.Stage.TRANSPORT_START);
+            attempt.stage(ConnectionAttempt.Stage.TRANSPORT_START);track(UsbStartupTracking.Event.TRANSPORT_START,device);
             boolean capture=(getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0&&getIntent().getBooleanExtra("mdi_capture",false);
             int result=MdiNative.nativeRun(connection.getFileDescriptor(),directory.getAbsolutePath(),
                 new File(getApplicationInfo().nativeLibraryDir,"libtech2_mdi.so").getAbsolutePath(),sessionFirmware.getAbsolutePath(),authority,capture);
@@ -305,13 +315,13 @@ public final class MdiUsbActivity extends Activity {
             if(nativeResult!=null)transportClean&=nativeResult.optBoolean("transport_cleanup_ok");
             end=executionFailed?"MDI native session failed":stopping?(detached?"MDI USB disconnected during the session":"Stopped by operator"):!setup.isEmpty()?"MDI identified · setup needed":result==0?"MDI session ended":workflow!=null&&workflow.has("error")?workflow.optString("error"):"MDI connection or session failed";
             if(!nativeLaunched&&executionFailed)end=MdiSessionOutcome.failureMessage(outcome.failureCategory,outcome.managementReason);
-        }catch(Throwable error){executionFailed=connection!=null||!stopping;end=executionFailed?(error instanceof IOException?error.getMessage():"MDI connection failed"):"Stopped before MDI transport started";
+        }catch(Throwable error){track(UsbStartupTracking.Event.INITIALIZATION_FAILED,device);executionFailed=connection!=null||!stopping;end=executionFailed?(error instanceof IOException?error.getMessage():"MDI connection failed"):"Stopped before MDI transport started";
             if(attempt!=null&&executionFailed)attempt.failure(error);
         }finally{
             settlingUsb=false;
             if(attempt!=null)attempt.stage(ConnectionAttempt.Stage.CLEANUP);
             usbClean&=configuration.releasesOk;
-            if(connection!=null){if(dc)usbClean&=connection.releaseInterface(data);if(cc)usbClean&=connection.releaseInterface(control);connection.close();}
+            if(connection!=null){if(dc)usbClean&=connection.releaseInterface(data);if(cc)usbClean&=connection.releaseInterface(control);connection.close();track(UsbStartupTracking.Event.USB_CLOSED,device);}
             try{if(directory!=null)FirmwareStore.writeJson(new File(directory,"java-release.json"),new JSONObject().put("data_claimed",dc).put("control_claimed",cc).put("USB_release_ok",usbClean).put("connection_closed",connection!=null)
                 .put("configuration_before",configuration.before).put("configuration_after",configuration.after).put("configuration_changed",configuration.changed).put("configuration_reinitialized",configuration.reinitialized).put("active_interfaces_detached",configuration.detached)
                 .put("configuration_selection_attempts",configuration.selectionAttempts).put("configuration_first_errno",configuration.firstError).put("configuration_last_errno",configuration.lastError).put("temporary_release_errno",configuration.releaseError)

@@ -45,6 +45,8 @@ public final class AdapterDetectorActivity extends Activity {
             report.put("test","usb_descriptor_inventory");report.put("scope","attached_usb_only");
             report.put("device_opened",false);report.put("vehicle_commands_sent",0);report.put("active_identity_probe",false);
             List<UsbDevice> found=new ArrayList<>(manager.getDeviceList().values());Collections.sort(found,Comparator.comparingInt((UsbDevice d)->AdapterCatalog.adapterCandidate(AdapterCatalog.identify(d.getVendorId(),d.getProductId()))?0:1).thenComparing(UsbDevice::getDeviceName));
+            int mdiCount=0;for(UsbDevice device:found)if(MdiAdapter.candidate(AdapterCatalog.identify(device.getVendorId(),device.getProductId())))mdiCount++;
+            UsbStartupTracking.record(UsbStartupTracking.Event.DETECTOR_REFRESH,null,null,new JSONObject().put("device_count",found.size()).put("candidate_count",mdiCount));
             JSONArray rows=new JSONArray();int candidates=0;
             for(UsbDevice d:found){
                 AdapterCatalog.Match match=AdapterCatalog.identify(d.getVendorId(),d.getProductId());
@@ -101,7 +103,7 @@ public final class AdapterDetectorActivity extends Activity {
             devices.addView(text("This test checks attached USB devices. MDI discovery over Ethernet/Wi-Fi and firmware identification are separate steps. No CAN support is inferred from a USB match.",13));
             android.util.Log.i("OpenSaabAdapters","INVENTORY devices="+found.size()+" candidates="+candidates+" device_opened=false report="+dest.getName());
         }catch(Exception e){
-            new File(getFilesDir(),"adapter-detection.json").delete();
+            UsbStartupTracking.record(UsbStartupTracking.Event.DETECTOR_ERROR,null,null,null);new File(getFilesDir(),"adapter-detection.json").delete();
             status.setText("Detection failed: "+e.getMessage());android.util.Log.e("OpenSaabAdapters","Inventory failed",e);
         }
     }

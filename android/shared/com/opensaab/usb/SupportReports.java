@@ -154,6 +154,11 @@ public final class SupportReports {
             String errorSession=error.optString("session_id"),healthSession=incident==null?"":incident.optString("session_id");
             error.put("incident_relation",errorSession.isEmpty()||healthSession.isEmpty()?"unknown":errorSession.equals(healthSession)?"same_session":"different_session");
             report.put(name,error);}catch(Exception ignored){}}
+        int remaining=65536-report.toString(2).getBytes(StandardCharsets.UTF_8).length-1024;
+        JSONObject tracking=UsbStartupTracking.collect(Math.max(0,Math.min(16000,remaining/2)));
+        if(tracking!=null){report.put("usb_tracking",tracking);
+            // Pretty printing can expand a deeply nested timeline. Preserve existing evidence first.
+            if(report.toString(2).getBytes(StandardCharsets.UTF_8).length>65536)report.remove("usb_tracking");}
         return report;
     }
     public static File save(Context c,JSONObject report)throws Exception{return saveText(c,report.toString(2));}

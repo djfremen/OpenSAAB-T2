@@ -13,6 +13,37 @@ from fastapi import APIRouter, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
 MAX_BYTES = 65536
+USB_EVENTS=set('PROCESS_START FOREGROUND BACKGROUND ATTACHED DETACHED INVENTORY INVENTORY_ERROR RECEIVER_ERROR REPORT_SNAPSHOT ATTEMPT_START PERMISSION_CHECK PERMISSION_REQUEST PERMISSION_RESULT PROFILE_CHECK USB_OPEN CONFIG_READ CONFIG_SELECT CONFIG_INTERFACE_CLAIM CONFIG_INTERFACE_RELEASE STARTUP_WAIT STARTUP_READY INTERFACE_CLAIM TRANSPORT_START INITIALIZATION_FAILED USB_CLOSED DETECTOR_REFRESH DETECTOR_ERROR'.split())
+USB_NUMBERS={'device_slot','usb_vendor_id','usb_product_id','device_count','candidate_count','configuration_value','requested_configuration','result_code','interface_id'}
+def validate_usb_tracking(value):
+    def obj(v,allowed,required=()):
+        if not isinstance(v,dict) or set(v)-set(allowed) or set(required)-set(v):raise ValueError('Invalid USB tracking object')
+    def integer(v,minimum=0,maximum=65535):
+        if type(v) is not int or not minimum<=v<=maximum:raise ValueError('Invalid USB tracking number')
+    def uuid(v):
+        if not isinstance(v,str) or not re.fullmatch(r'[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}',v):raise ValueError('Invalid USB tracking identifier')
+    obj(value,{'schema','scope','tracking_runs'},{'schema','scope','tracking_runs'})
+    if type(value['schema']) is not int or value['schema']!=1 or value['scope']!='process_lifetime_foreground_poll':raise ValueError('Invalid USB tracking schema')
+    runs=value['tracking_runs']
+    if not isinstance(runs,list) or len(runs)>2:raise ValueError('Invalid USB tracking runs')
+    for run in runs:
+        obj(run,{'tracking_id','version','created_utc','dropped_events','usb_events'},{'tracking_id','version','created_utc','dropped_events','usb_events'})
+        uuid(run['tracking_id']);integer(run['dropped_events'],0,2147483647)
+        if not isinstance(run['version'],str) or not re.fullmatch(r'[A-Za-z0-9.+-]{1,96}',run['version']):raise ValueError('Invalid USB tracking version')
+        stamp=run['created_utc']
+        if not isinstance(stamp,str) or len(stamp)>40:raise ValueError('Invalid USB tracking time')
+        try:
+            if datetime.datetime.fromisoformat(stamp.replace('Z','+00:00')).tzinfo is None:raise ValueError()
+        except (ValueError,TypeError):raise ValueError('Invalid USB tracking time')
+        events=run['usb_events']
+        if not isinstance(events,list) or len(events)>64:raise ValueError('Invalid USB tracking event count')
+        for event in events:
+            obj(event,USB_NUMBERS|{'usb_event','elapsed_ms','attempt_id','permission_granted'},{'usb_event','elapsed_ms'})
+            if not isinstance(event['usb_event'],str) or event['usb_event'] not in USB_EVENTS:raise ValueError('Invalid USB tracking event')
+            integer(event['elapsed_ms'],0,2**53-1)
+            for key in USB_NUMBERS & event.keys():integer(event[key],-1)
+            if 'attempt_id' in event:uuid(event['attempt_id'])
+            if 'permission_granted' in event and type(event['permission_granted']) is not bool:raise ValueError('Invalid USB tracking permission')
 # Only fields produced by the reviewed Android support report. No raw logs or files.
 FIELDS = set('''format created_utc description build_profile apk_abi app version version_code
 android_api device_model abis privacy recent_sessions adapter modified_utc logs source
@@ -22,6 +53,7 @@ instructions pc host_cancelled_operations status connection_attempts stage outco
 elapsed_ms stages usb_vendor_id usb_product_id attempt_id android_process_exits timestamp_ms
 pss_kib rss_kib last-app-crash.json last-app-error.json utc kind exception_class stack unavailable'''.split())
 FIELDS.add('NEGATIVE RESPONSE')
+FIELDS.add('usb_tracking')
 FIELDS.update('emulator_health heartbeat_age_ms input_wait_ms ui_delay_ms'.split())
 FIELDS.update('''security_processing security_reset started_utc processed_utc imported_utc
 failed_utc request_id provider vehicle_access_verified cleared_utc'''.split())
@@ -365,6 +397,7 @@ def validate(value, depth=0):
     if depth > 8:
         raise ValueError('Report is too deeply nested')
     if isinstance(value, dict):
+        if 'usb_tracking' in value:validate_usb_tracking(value['usb_tracking'])
         validate_emulation(value)
         if "native_cleanup" in value: validate_native_cleanup(value["native_cleanup"])
         if "mdi_outcome" in value: validate_mdi_outcome(value["mdi_outcome"])
@@ -416,7 +449,7 @@ def validate(value, depth=0):
             validate_panic_location(value['panic_location'])
         for key, child in value.items():
             # Identity containers and strictly validated objects are checked above.
-            if key not in IDENTITY_CONTAINERS and key not in ('panic_location','mdi_outcome','native_cleanup','host_transport'):
+            if key not in IDENTITY_CONTAINERS and key not in ('panic_location','mdi_outcome','native_cleanup','host_transport','usb_tracking'):
                 validate(child, depth + 1)
     elif isinstance(value, list):
         if len(value) > 40:
