@@ -41,6 +41,8 @@ public final class MdiUsbConfigurationTest {
         Kernel k=new Kernel();k.active=2;k.drivers.addAll(Arrays.asList(0,1));
         MdiUsbConfiguration.Trace t=new MdiUsbConfiguration.Trace();MdiUsbConfiguration.select(k,2,t);
         require(k.selects==0&&k.owned.isEmpty()&&t.before==2&&t.after==2&&!t.changed,"Already active must not reset a bound configuration");
+        k=new Kernel();k.active=2;k.selectError=1;t=new MdiUsbConfiguration.Trace();MdiUsbConfiguration.select(k,2,t,MdiUsbConfiguration.reinitializeActive(37,"OnePlus","CPH2551"));
+        require(k.selects==0&&t.after==2,"Android hosts forbidding a redundant SET_CONFIGURATION must reuse the selected profile");
 
         k=new Kernel();k.active=2;k.drivers.addAll(Arrays.asList(0,1));
         t=new MdiUsbConfiguration.Trace();MdiUsbConfiguration.select(k,2,t,true);

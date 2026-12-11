@@ -28,6 +28,7 @@ parser.add_argument('--version-name', default='0.1-dev')
 parser.add_argument('--version-code', type=int, default=1)
 parser.add_argument('--profile', choices=PROFILES, default='arm64')
 args = parser.parse_args()
+modern_identity=bool(re.match(r'^\d+\.\d+\.\d+(?:-|$)',args.version_name)) and tuple(map(int,args.version_name.split('-')[0].split('.'))) >= (0,3,0)
 repo = Path(__file__).resolve().parents[2]
 source_commit = subprocess.check_output(['git','rev-parse','HEAD'],cwd=repo,text=True).strip()
 native_inputs = None
@@ -54,12 +55,16 @@ if args.version_code < 1 or args.version_code > 2100000000:
 if args.release and (args.version_name == '0.1-dev' or args.version_code == 1):
     parser.error('Release builds require explicit version-name and version-code')
 if args.release:
-    pattern = r'(\d{1,2})\.(\d{1,2})\.(\d{1,2})(?:-(?:preview|headunit)\.([1-9][0-9]?))?'
+    pattern = r'(\d{1,2})\.(\d{1,2})\.(\d{1,2})(?:-(beta|dev\.[a-z0-9]+)\.([1-9][0-9]?))?' if modern_identity else r'(\d{1,2})\.(\d{1,2})\.(\d{1,2})(?:-(?:preview|headunit)\.([1-9][0-9]?))?'
     version = re.fullmatch(pattern, args.version_name)
     if not version:
         parser.error('Head-unit release requires MAJOR.MINOR.PATCH-headunit.N' if experimental else 'Release version must be MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-preview.N')
     major, minor, patch = map(int, version.groups()[:3])
-    expected = major * 10000000 + minor * 100000 + patch * 1000 + (int(version[4]) if version[4] else 999)
+    if modern_identity:
+        if version[4] and version[4].startswith('dev.') and not args.private_preview:parser.error('Targeted dev builds require --private-preview; never use as a general release')
+        suffix=999 if not version[4] else (500 if version[4]=='beta' else 0)+int(version[5])
+    else:suffix=int(version[4]) if version[4] else 999
+    expected = major * 10000000 + minor * 100000 + patch * 1000 + suffix
     if args.version_code != expected:
         parser.error(f'version-code must be {expected} for {args.version_name}; keep update ordering consistent')
 
@@ -158,7 +163,8 @@ if experimental:
     for provider in app.findall('provider'):
         key = '{'+ns+'}authorities'
         provider.set(key, provider.get(key).replace('com.opensaab.tech2.', profile.package+'.'))
-manifest.getroot().find('application').set('{'+ns+'}label', 'OpenSAAB '+args.version_name+' '+('ARM64' if profile.abi=='arm64-v8a' else 'ARM32'))
+display_arch=('Android (64-bit)' if profile.abi=='arm64-v8a' else 'Android (32-bit Legacy)') if modern_identity else ('ARM64' if profile.abi=='arm64-v8a' else 'ARM32')
+manifest.getroot().find('application').set('{'+ns+'}label', 'OpenSAAB '+args.version_name+' '+display_arch)
 manifest.getroot().set('{'+ns+'}versionName', args.version_name)
 manifest.getroot().set('{'+ns+'}versionCode', str(args.version_code))
 manifest.getroot().find('application').set('{'+ns+'}debuggable', 'false' if args.release else 'true')
@@ -204,6 +210,7 @@ apk = build / ('OpenSAAB-T2-'+args.version_name+'-'+profile.abi+'.apk')
 if experimental:
     apk = build / ('OpenSAAB-T2-'+args.version_name+'-'+profile.abi+'.apk')
 if demand_test: apk = build / ('OpenSAAB-'+args.version_name+'-'+profile.abi+'-interactive-test.apk')
+if modern_identity:apk=build/('OpenSAAB-'+args.version_name+'-android-'+('arm64' if profile.abi=='arm64-v8a' else 'arm32')+'.apk')
 if args.release:
     keystore = os.environ.get('OPENSAAB_RELEASE_KEYSTORE')
     password_file = os.environ.get('OPENSAAB_RELEASE_PASSWORD_FILE')

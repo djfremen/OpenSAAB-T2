@@ -20,7 +20,8 @@ public final class ReportReviewDialog extends DialogFragment {
         model=new ViewModelProvider(requireActivity()).get(ReportReviewModel.class);
         Activity host=requireActivity();LinearLayout panel=new LinearLayout(host);panel.setOrientation(LinearLayout.VERTICAL);
         int pad=SessionStyle.dp(host,12);panel.setPadding(pad,pad,pad,pad);
-        TextView title=new TextView(host);title.setText("Review support report");title.setTextSize(20);panel.addView(title);
+        TextView title=new TextView(host);title.setText(model.savedReview?"Review saved report":"Review current report");title.setTextSize(20);panel.addView(title);
+        TextView identity=new TextView(host);identity.setText(reportIdentity());panel.addView(identity);
         TextView preview=new TextView(host);preview.setText(model.artifact==null?"Saved review unavailable":model.artifact.text);preview.setTextIsSelectable(true);
         ScrollView scroll=new ScrollView(host);scroll.addView(preview);panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         notice=new TextView(host);notice.setTextIsSelectable(true);panel.addView(notice);
@@ -38,6 +39,13 @@ public final class ReportReviewDialog extends DialogFragment {
         model.changes.observe(this,ignored->refresh());refresh();
         return new AlertDialog.Builder(host).setView(panel).create();
     }
+    private String reportIdentity(){
+        if(model.artifact==null)return "Report unavailable";
+        try{org.json.JSONObject report=new org.json.JSONObject(model.artifact.text);
+            return "Created: "+bounded(report.optString("created_utc","Unknown time"),80)+"\nOpenSAAB: "+bounded(report.optString("version","Unknown version"),64);
+        }catch(Exception invalid){return "Report identity unavailable";}
+    }
+    private static String bounded(String text,int maximum){return text.substring(0,Math.min(text.length(),maximum));}
     private void refresh(){if(notice==null)return;notice.setText(model.notice);
         boolean sent=!model.receipt.isEmpty();consent.setVisibility(sent?View.GONE:View.VISIBLE);consent.setChecked(model.consent);consent.setEnabled(!model.busy);
         send.setText(model.busy?"Sending…":model.uploadAttempted?"Retry upload":"Send to OpenSAAB");

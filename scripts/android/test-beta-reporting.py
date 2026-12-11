@@ -68,7 +68,9 @@ if a.test_version:test_version=a.test_version
 root.set('{'+ns+'}versionName',test_version);root.set('{'+ns+'}versionCode','1')
 app=root.find('application');
 if a.nano_reboot or a.android_rounds:app.set('{'+ns+'}debuggable','false')
-app.set('{'+ns+'}label','OpenSAAB '+test_version+' ARM64 TEST ONLY')
+modern_identity=tuple(map(int,test_version.split('-')[0].split('.'))) >= (0,3,0)
+test_label='OpenSAAB '+test_version+(' Android (64-bit) TEST ONLY' if modern_identity else ' ARM64 TEST ONLY')
+app.set('{'+ns+'}label',test_label)
 for e in app.findall('activity'):
  if e.get('{'+ns+'}name')=='com.opensaab.usb.SupportReportActivity':e.set('{'+ns+'}exported','true') # Isolated harness only.
  if e.get('{'+ns+'}name')=='.MainActivity':e.set('{'+ns+'}name','com.opensaab.tech2.MainActivity')
@@ -90,7 +92,7 @@ with zipfile.ZipFile(out/'unsigned.apk','a') as z:
  for dex in sorted(out.glob('classes*.dex')):z.write(dex,dex.name)
 run(bt/'zipalign','-f','4',out/'unsigned.apk',out/'aligned.apk')
 run(bt/'apksigner','sign','--ks',Path.home()/'.android/debug.keystore','--ks-pass','pass:android','--key-pass','pass:android','--out',out/'diagnostics-test-only.apk',out/'aligned.apk')
-test_apk=out/('OpenSAAB-'+test_version+'-android-arm64-v8a-test.apk')
+test_apk=out/('OpenSAAB-'+test_version+('-android-arm64.apk' if modern_identity else '-android-arm64-v8a-test.apk'))
 shutil.copy2(out/'diagnostics-test-only.apk',test_apk)
 run(*adb,'install','-r',test_apk)
 try:
@@ -100,7 +102,7 @@ try:
  if apk_hash!=hashlib.sha256((out/'installed-test.apk').read_bytes()).hexdigest():raise SystemExit('Installed fixture APK differs')
  manifest=run(bt/'aapt','dump','xmltree',out/'installed-test.apk','AndroidManifest.xml',capture=True).stdout
  (out/'installed-manifest.txt').write_text(manifest)
- if 'OpenSAAB '+test_version+' ARM64 TEST ONLY' not in manifest:raise SystemExit('Installed fixture identity differs')
+ if test_label not in manifest:raise SystemExit('Installed fixture identity differs')
  identity={'version':test_version,'architecture':'arm64-v8a','apk_sha256':apk_hash,'compiled_source_sha256':source_hashes,'suites':suites,'result':'pending'}
  if a.connection_core:identity['workflow_worker_sha256']=hashlib.sha256(a.connection_core.read_bytes()).hexdigest()
  (out/'fixture-identity.json').write_text(json.dumps(identity,indent=2)+'\n')

@@ -12,7 +12,7 @@ import org.json.JSONObject;
 /** Host-scoped rotation state. Affirmative consent is NEVER written to saved state. */
 public final class ReportReviewModel extends AndroidViewModel {
     public ReportArtifacts.Artifact artifact;
-    public boolean consent,reviewOpen,busy,deliveryCompleted,uploadAttempted;
+    public boolean consent,reviewOpen,busy,deliveryCompleted,uploadAttempted,savedReview;
     public String receipt="",notice="";
     public final MutableLiveData<Integer> changes=new MutableLiveData<>(0);
     private boolean initialized,cleared;
@@ -25,13 +25,25 @@ public final class ReportReviewModel extends AndroidViewModel {
     ReportReviewModel(Application app,Uploader uploader){super(app);this.uploader=uploader;}
     public void initialize(String id,String hash,boolean open){
         if(initialized)return;initialized=true;consent=false;
-        if(id==null&&!new java.io.File(getApplication().getFilesDir(),"support-reports/review-state.json").isFile())return;
+        // A new reporting action is a new incident. Disk restoration is an
+        // explicit choice; only this Activity's saved id/hash resumes a review.
+        if(id==null){if(savedReviewAvailable())notice="A previous report is kept locally. Prepare a report for this problem, or explicitly review the saved report.";return;}
+        restore(id,hash,open);
+    }
+    public boolean savedReviewAvailable(){return new java.io.File(getApplication().getFilesDir(),"support-reports/review-state.json").isFile();}
+    public void restoreSavedReview(){
+        if(busy)return;
+        consent=false;
+        try{JSONObject saved=ReportArtifacts.remembered(getApplication());restore(saved.getString("saved_id"),saved.getString("report_sha256"),true);}
+        catch(Exception invalid){notice="The saved review is unavailable or changed. Prepare a new report; nothing was regenerated or uploaded.";}
+        changed();
+    }
+    private void restore(String id,String hash,boolean open){
         try{
-            if(id==null){JSONObject saved=ReportArtifacts.remembered(getApplication());id=saved.getString("saved_id");hash=saved.getString("report_sha256");open=saved.optBoolean("review_open",false);}
             if(hash==null||!hash.matches("[a-f0-9]{64}"))throw new java.io.IOException("Missing report hash");
-            artifact=ReportArtifacts.read(getApplication(),id,hash);reviewOpen=open;
+            artifact=ReportArtifacts.read(getApplication(),id,hash);reviewOpen=open;savedReview=true;consent=false;deliveryCompleted=false;uploadAttempted=false;
             receipt=ReportArtifacts.receipt(getApplication(),artifact);
-            notice=receipt.isEmpty()?"Saved report restored locally. Review and confirm before uploading.":"Already sent. Receipt: "+receipt;
+            notice=receipt.isEmpty()?"Saved report restored locally. This may describe an earlier problem. Prepare a new report for the current incident.":"Already sent. Receipt: "+receipt;
         }catch(java.io.FileNotFoundException absent){}
         catch(Exception invalid){notice="The saved review is unavailable or changed. Prepare a new report; nothing was regenerated or uploaded.";}
     }
@@ -52,7 +64,7 @@ public final class ReportReviewModel extends AndroidViewModel {
                 try{ReportArtifacts.remember(getApplication(),next,true);}catch(Exception stateFailure){error="Report saved, but review restoration state could not be saved. Keep a local copy before closing.";}
             }catch(Exception failed){error="Could not prepare the report. Check free space and try again.";}
             final ReportArtifacts.Artifact frozen=next;final String problem=error;
-            ui.post(()->{if(cleared)return;busy=false;if(frozen!=null){artifact=frozen;reviewOpen=true;notice=problem==null?"Review the saved report before sending.":problem;}else {artifact=prior;receipt=priorReceipt;notice=problem;}changed();});
+            ui.post(()->{if(cleared)return;busy=false;if(frozen!=null){artifact=frozen;reviewOpen=true;savedReview=false;notice=problem==null?"Review the current report before sending.":problem;}else {artifact=prior;receipt=priorReceipt;notice=problem;}changed();});
         });
     }
     public void send(){

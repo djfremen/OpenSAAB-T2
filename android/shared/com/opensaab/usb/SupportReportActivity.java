@@ -32,7 +32,7 @@ public final class SupportReportActivity extends androidx.fragment.app.FragmentA
         contact=new EditText(this);contact.setHint("Optional email or forum handle for follow-up");contact.setSingleLine(true);contact.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(160)});root.addView(contact);
         allowContact=new CheckBox(this);allowContact.setText("Include my contact detail privately and allow OpenSAAB to contact me about this report");root.addView(allowContact);
         if(b!=null){description.setText(b.getString("report_description",""));contact.setText(b.getString("report_contact",""));allowContact.setChecked(b.getBoolean("report_allow_contact",false));testContext.setSelection(Math.max(0,Math.min(3,b.getInt("report_context",0))));}
-        prepare=new Button(this);prepare.setText("Prepare report");prepare.setOnClickListener(v->prepare());root.addView(prepare);restoreReview=new Button(this);restoreReview.setText("Review saved report");restoreReview.setOnClickListener(v->review.openReview());root.addView(restoreReview);reportNotice=new TextView(this);reportNotice.setTextIsSelectable(true);root.addView(reportNotice);Button back=new Button(this);back.setText("Back");back.setOnClickListener(v->finish());root.addView(back);setContentView(scroll);review.changes.observe(this,ignored->renderReportState());if(b==null&&getIntent().getBooleanExtra("health_report",false))prepare.post(()->scroll.smoothScrollTo(0,prepare.getTop()));
+        prepare=new Button(this);prepare.setText("Prepare report");prepare.setOnClickListener(v->prepare());root.addView(prepare);restoreReview=new Button(this);restoreReview.setText("Review saved report");restoreReview.setOnClickListener(v->review.restoreSavedReview());root.addView(restoreReview);reportNotice=new TextView(this);reportNotice.setTextIsSelectable(true);root.addView(reportNotice);Button back=new Button(this);back.setText("Back");back.setOnClickListener(v->finish());root.addView(back);setContentView(scroll);review.changes.observe(this,ignored->renderReportState());if(b==null&&getIntent().getBooleanExtra("health_report",false))prepare.post(()->scroll.smoothScrollTo(0,prepare.getTop()));
     }
     static String reportDescription(String description,int context,String contact,boolean consent){
         String[] labels={"Not specified","In a vehicle","On a bench","Without an adapter"};
@@ -54,7 +54,7 @@ public final class SupportReportActivity extends androidx.fragment.app.FragmentA
         if(prepare==null||isFinishing()||isDestroyed())return;
         receiptPanel.setVisibility(review.receipt.isEmpty()?android.view.View.GONE:android.view.View.VISIBLE);
         receiptText.setText("Report received by OpenSAAB\nReceipt: "+review.receipt);
-        prepare.setEnabled(!review.busy);restoreReview.setEnabled(review.artifact!=null&&!review.busy);reportNotice.setText(review.notice);
+        prepare.setEnabled(!review.busy);restoreReview.setEnabled(review.savedReviewAvailable()&&!review.busy);reportNotice.setText(review.notice);
         if(getSupportFragmentManager().isStateSaved())return;
         androidx.fragment.app.Fragment current=getSupportFragmentManager().findFragmentByTag(ReportReviewDialog.TAG);
         if(review.reviewOpen&&review.artifact!=null&&current==null)new ReportReviewDialog().showNow(getSupportFragmentManager(),ReportReviewDialog.TAG);

@@ -47,6 +47,9 @@ def exercise(adb, output, env):
         run('shell','run-as',package,'cp',remote,'files/support-reports/'+dest)
         run('shell','rm',remote)
     run('shell','am','start','-W','-n',activity)
+    tree=state('process-new-entry')
+    assert not any(n.get('text')=='I reviewed this report and agree to private upload' for n in tree.iter('node')), 'Fresh entry reopened an old saved review'
+    click(node(tree,'Review saved report'))
     consent='I reviewed this report and agree to private upload'
     tree=state('process-before')
     assert node(tree,consent).get('checked')=='false'

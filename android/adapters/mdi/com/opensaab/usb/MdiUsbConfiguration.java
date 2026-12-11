@@ -7,6 +7,11 @@ import java.util.LinkedHashSet;
 
 /** Configuration selection only; no RNDIS, management or vehicle commands. */
 final class MdiUsbConfiguration {
+    // Retain the exact Android10/Huawei binding that required an explicit reset
+    // in the archived fresh-install qualification. Other hosts reuse config 2.
+    static boolean reinitializeActive(int sdk,String manufacturer,String model){
+        return sdk==29&&"HUAWEI".equalsIgnoreCase(manufacturer)&&"EVR-L29".equals(model);
+    }
     interface Port {
         int configuration() throws IOException;
         int select(int configuration);

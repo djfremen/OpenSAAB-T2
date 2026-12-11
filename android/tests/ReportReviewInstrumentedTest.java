@@ -53,7 +53,7 @@ public final class ReportReviewInstrumentedTest extends Instrumentation {
             // Isolated harness package. Never run this destructive fixture setup against a public install.
             check(app.getPackageName().equals("com.opensaab.beta.diagnostics"),"Disposable harness required");
             remove(root);root.mkdirs();
-            String exact="{\n  \"format\": 1, \"description\": \"Synthetic reviewed é report\"\n}\n";
+            String exact="{\n  \"format\": 1, \"created_utc\": \"2026-10-21T21:34:46Z\", \"version\": \"0.1.1-preview.24\", \"description\": \"Synthetic reviewed é report\"\n}\n";
             File file=SupportReports.saveText(app,exact);ReportArtifacts.Artifact a=ReportArtifacts.read(app,file.getName(),null);
             check(Arrays.equals(a.bytes(),exact.getBytes(StandardCharsets.UTF_8)),"JSON bytes reformatted");
             check(a.hash.equals(ReportArtifacts.digest(exact.getBytes(StandardCharsets.UTF_8))),"Wrong body hash");
@@ -69,8 +69,20 @@ public final class ReportReviewInstrumentedTest extends Instrumentation {
                 public void onActivitySaveInstanceState(Activity activity,Bundle state){if(activity instanceof SupportReportActivity)saved=new Bundle(state);}
                 public void onActivityCreated(Activity activity,Bundle b){}public void onActivityStarted(Activity activity){}public void onActivityPaused(Activity activity){}public void onActivityStopped(Activity activity){}public void onActivityDestroyed(Activity activity){}
             };app.registerActivityLifecycleCallbacks(callbacks);
-            startActivitySync(new Intent(app,SupportReportActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));waitForIdleSync();
-            ReportReviewModel first=model();runOnMainSync(first::openReview);await(()->dialog()!=null&&dialog().getDialog()!=null,"Review dialog absent");
+            startActivitySync(new Intent(app,SupportReportActivity.class).putExtra("health_report",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));waitForIdleSync();
+            ReportReviewModel first=model();
+            check(first.artifact==null&&!first.reviewOpen&&!first.canSend()&&dialog()==null,"Fresh reporting action automatically selected an old saved report");
+            String incident="mdi-00000000-0000-0000-0000-000000000456";
+            FirmwareStore.writeJson(new File(app.getFilesDir(),"last-emulator-health.json"),new JSONObject().put("reason","vehicle_network_failure").put("utc",java.time.Instant.now().toString()).put("session_id",incident));
+            runOnMainSync(()->{try{field(current.get(),"prepare",Button.class).performClick();}catch(Exception e){throw new AssertionError(e);}});
+            await(()->!first.busy&&first.reviewOpen&&dialog()!=null,"Current incident report was not prepared");
+            JSONObject fresh=new JSONObject(first.artifact.text);
+            check(!first.artifact.id.equals(a.id)&&fresh.getString("version").equals(AppBuildProfile.installedVersion(app))&&fresh.getJSONObject("emulator_health").getString("session_id").equals(incident),"Prepare selected stale version/session");
+            check(!first.savedReview&&!first.consent&&!first.canSend(),"Fresh incident inherited saved origin or consent");
+            runOnMainSync(first::closeReview);await(()->dialog()==null,"Current review did not close");
+            ReportArtifacts.remember(app,a,false);
+            runOnMainSync(first::restoreSavedReview);await(()->dialog()!=null&&dialog().getDialog()!=null,"Explicit saved review absent");
+            check(first.savedReview&&first.artifact.text.equals(exact),"Saved review was silently regenerated");
             CheckBox consent=field(dialog(),"consent",CheckBox.class);Button send=field(dialog(),"send",Button.class);
             check(!consent.isChecked()&&!send.isEnabled(),"Send enabled without consent");
             runOnMainSync(first::send);check(!first.busy,"Unconsented send started");
@@ -90,8 +102,10 @@ public final class ReportReviewInstrumentedTest extends Instrumentation {
             runOnMainSync(first::openReview);await(()->dialog()!=null,"Reopen review absent");check(!first.consent,"Reopen inherited consent");
             ReportArtifacts.recordReceipt(app,a,fake);runOnMainSync(()->current.get().finish());waitForIdleSync();
             SupportReportActivity previous=current.get();startActivitySync(new Intent(app,SupportReportActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            await(()->current.get()!=previous&&dialog()!=null&&dialog().getDialog()!=null,"Cold launch did not restore sent review");
-            ReportReviewModel restored=model();check(restored.receipt.equals(fake)&&!restored.canSend()&&!restored.consent,"Sent report offered again");
+            await(()->current.get()!=previous,"Fresh report screen absent");
+            ReportReviewModel restored=model();check(restored.artifact==null&&!restored.reviewOpen&&dialog()==null,"New incident reopened old sent review");
+            runOnMainSync(restored::restoreSavedReview);await(()->dialog()!=null&&dialog().getDialog()!=null,"Explicit sent review absent");
+            check(restored.receipt.equals(fake)&&!restored.canSend()&&!restored.consent,"Sent report offered again");
             check(field(dialog(),"send",Button.class).getVisibility()==android.view.View.GONE&&field(dialog(),"consent",CheckBox.class).getVisibility()==android.view.View.GONE,"Sent controls visible");
             runOnMainSync(restored::send);check(!restored.busy,"Sent report retransmission started");
             runOnMainSync(()->{restored.closeReview();restored.prepare("Synthetic new incident");});await(()->!restored.busy&&restored.reviewOpen,"New report not prepared");
@@ -117,7 +131,7 @@ public final class ReportReviewInstrumentedTest extends Instrumentation {
             check(buttonUploads[0]==2&&ReportArtifacts.receipt(app,restored.artifact).equals(fake),"Unexpected retry or lost delivery receipt");
             startActivitySync(new Intent(app,SupportReportActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             await(()->current.get()!=sentHost&&!current.get().isFinishing(),"Report reopen failed");
-            check(!model().reviewOpen&&!model().canSend()&&model().receipt.equals(fake),"Reopen offered duplicate send");
+            check(model().artifact==null&&!model().reviewOpen&&!model().canSend()&&model().receipt.isEmpty(),"Fresh entry selected previous incident");
             runOnMainSync(()->model().prepare("Synthetic subsequent incident"));
             await(()->!model().busy&&model().reviewOpen,"Subsequent report missing");
             final ReportReviewModel later=model();
