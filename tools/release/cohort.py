@@ -14,10 +14,12 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def load(root=ROOT):
+def load(root=ROOT, *, slim=False):
     root = Path(root)
-    value = json.loads((root / 'releases/cohort.json').read_text())
-    if value.get('schema') != 1 or not re.fullmatch(r'\d+\.\d+\.\d+-preview\.[1-9]\d*', value.get('version', '')):
+    name = 'slim-cohort.json' if slim else 'cohort.json'
+    value = json.loads((root / 'releases' / name).read_text())
+    pattern = r'0\.3\.0(?:-beta\.[1-9]\d*|-dev\.(?:slim|writeback)\.[1-9]\d*)?' if slim else r'\d+\.\d+\.\d+-preview\.[1-9]\d*'
+    if value.get('schema') != 1 or not re.fullmatch(pattern, value.get('version', '')):
         raise ValueError('A full coordinated preview version is required')
     for name, expected in value['contracts'].items():
         path = (root / name).resolve()
@@ -66,7 +68,8 @@ def validate_sources(root, value, target=None):
     for platform, directory in [('macos','macos'),('linux','linux/x86_64')]:
         script = root/'emulator/installer'/directory/'build.py'
         if script.exists() and (target is None or target.startswith(platform+'-')):
-            need("json.loads((ROOT / 'releases/cohort.json').read_text())['version']" in script.read_text(), platform + ': builder does not read the cohort version')
+            cohort = 'slim-cohort' if platform == 'macos' and ('-dev.slim.' in version or '-dev.writeback.' in version or '-beta.' in version or version == '0.3.0') else 'cohort'
+            need(f"json.loads((ROOT / 'releases/{cohort}.json').read_text())['version']" in script.read_text(), platform + ': builder does not read the cohort version')
     ios = root/'ios/OpenSAAB/Info.plist'
     if ios.exists() and (root/'ios/OpenSAAB-iOS.xcodeproj/project.pbxproj').exists() and (target is None or target == 'ios-arm64'):
         info = plistlib.loads(ios.read_bytes())

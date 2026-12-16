@@ -28,3 +28,17 @@ the console continues draining and retains the latest worker output. No setup,
 firmware key, consent, adapter permission or security workflow changes. Exact
 Intel installed/read-only checks and other-target qualification remain pending
 until separately recorded. ECM/PDM Add/Remove is not qualified by this change.
+
+## Private two-mode preview · 0.3.0-dev.slim.1
+
+The slim_development entry governs navigation on Android ARM64 and macOS
+Apple Silicon for this preview. Start with a clean profile. Continue to
+Choose a mode without a firmware prompt or automatic scan. Check Diagnostics
+and Settings. Enter and exit each workspace twice. Check compact and wide
+layouts, keyboard or touch targets, and the active-operation exit guard.
+On Simulation check clean read, local 714-byte import, bad lengths, cancel,
+progress, completion, stop, console pause and clear, confirmed reset and a
+fresh workspace. Check that the physical view receives no simulation result.
+On Android also verify the shared worker with both retained adapter profiles.
+Record installed identity and live tests separately for each target. Prior
+packages and offline checks do not qualify hardware or any other platform.

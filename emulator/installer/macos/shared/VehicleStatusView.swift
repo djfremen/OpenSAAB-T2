@@ -43,15 +43,18 @@ struct VehicleStatusView {
       for (key,label) in [("vin","VIN"),("adapter","Adapter"),("firmware","Adapter firmware"),
         ("model_year","Model year"),("platform","Platform"),("engine","Engine"),
         ("gearbox","Gearbox"),("body","Body"),("color","Color")] {
-        if let text = observed[key] as? String,!text.isEmpty { vehicle += "\n" + label + ": " + text }
+        if let text = observed[key] as? String,!text.isEmpty {
+          let shown = key == "vin" ? VinPrivacy.mask(text) : text
+          vehicle += "\n" + label + ": " + shown
+        }
         else if key == "model_year",let year = observed[key] as? Int { vehicle += "\n" + label + ": " + String(year) }
       }
     }
-    return [vehicle,connection,value["workflow_summary"] as? String,sharedDetails].compactMap{$0}.joined(separator:"\n\n")
+    return VinPrivacy.mask([vehicle,connection,value["workflow_summary"] as? String,sharedDetails].compactMap{$0}.joined(separator:"\n\n"))
   }
   static func lines(status:String,vehicle:String?,offline:Bool,hasVehicle:Bool,snapshot:VehicleStatusView?) -> String {
-    var lines = [status.replacingOccurrences(of:"\n",with:" · ")]
-    if let vehicle = vehicle { lines.append(vehicle.replacingOccurrences(of:"\n",with:" · ")) }
+    var lines = [VinPrivacy.mask(status.replacingOccurrences(of:"\n",with:" · "))]
+    if let vehicle = vehicle { lines.append(VinPrivacy.mask(vehicle.replacingOccurrences(of:"\n",with:" · "))) }
     if !offline && hasVehicle { lines.append(snapshot?.value["workflow_summary"] as? String ?? snapshot?.summary ?? "Security: [N/A]") }
     return lines.prefix(3).joined(separator:"\n")
   }

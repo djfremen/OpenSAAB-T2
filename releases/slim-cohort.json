@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "version": "0.3.0-beta.1",
+  "release_date": "2026-12-16",
+  "scope": "Public beta candidate across macOS ARM64 and Android ARM64; exact-candidate verification required.",
+  "contracts": {
+    "emulator/ui/interface-contract.json": "64baadc19f68ed48092facfd3e82457d66a66de201a1b739185e20ecabac8eef"
+  },
+  "targets": {
+    "macos-arm64": {
+      "platform": "macos",
+      "architecture": "arm64",
+      "display_architecture": "(Apple Silicon)"
+    },
+    "android-arm64": {
+      "platform": "android",
+      "architecture": "arm64",
+      "display_architecture": "Android (64-bit)"
+    }
+  }
+}

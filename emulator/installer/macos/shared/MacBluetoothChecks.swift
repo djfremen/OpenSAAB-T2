@@ -105,7 +105,10 @@ enum MacBluetoothChecks {
             case "cancel":job.stop()
             case "overlap":
                 var rejected=false
-                do {try MacBluetoothWorkflow(root:directory,binary:binary).start()} catch {rejected=true}
+                let rival = MacBluetoothWorkflow(root: directory, binary: binary, linkFactory: { allowed in
+                    FixtureMacBluetooth(model: "Carista EVO", transport: "ble", allowed: allowed)
+                })
+                do { try rival.start(); rival.stop() } catch { rejected = true }
                 try ShellChecks.need(rejected && link.sent.isEmpty,"Native Bluetooth owner rejects overlapping startup/probe before I/O");job.stop()
             case "profile":link.badProfile=true;job.select("fixture")
             case "firmware":link.firmware="MIC3413 V2.1.0";job.select("fixture")

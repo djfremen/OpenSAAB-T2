@@ -4,6 +4,12 @@ Copy @APP_NAME@ into Applications or ~/Applications alongside earlier versions.
 Open that exact app. Its program and main window identify @PROGRAM_NAME@.
 Stop and close an active diagnostic session before switching versions.
 
+Choose Continue, then Tech 2 Emulator or Physical Tech 2. For an offline
+test choose Physical Tech 2 and Simulation. Inject binary reads exactly
+714 bytes into memory. Run simulation to see progress and the console.
+Init binary restores a clean synthetic image. Leaving Simulation discards
+the imported copy. This workflow requires no adapter or diagnostic card.
+
 The approved eprom.bin, opsys.dwn and candi.bin support components are bundled;
 the original diagnostic card is selected/downloaded separately in setup.
 Existing firmware, settings and reports retain their normal support location:

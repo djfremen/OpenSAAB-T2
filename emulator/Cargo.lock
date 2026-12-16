@@ -522,6 +522,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensaab-tech2-companion"
+version = "0.2.0-writeback.4"
+
+[[package]]
 name = "opensaab-vlinker-workflow"
 version = "0.1.3"
 dependencies = [
@@ -772,7 +776,7 @@ dependencies = [
 
 [[package]]
 name = "tech2-emu"
-version = "0.2.30-preview.2"
+version = "0.3.0-dev.writeback.5"
 dependencies = [
  "base64",
  "libc",
@@ -782,6 +786,7 @@ dependencies = [
  "opensaab-adapter-translation",
  "opensaab-mdi-workflow",
  "opensaab-session-evidence",
+ "opensaab-tech2-companion",
  "opensaab-vlinker-workflow",
  "serde_json",
  "sha2",

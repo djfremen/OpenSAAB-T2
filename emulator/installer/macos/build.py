@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 SOURCES = HERE / "shared"
 EMULATOR = HERE.parents[1]
 ROOT = EMULATOR.parent
-VERSION = json.loads((ROOT / 'releases/cohort.json').read_text())['version']
+VERSION = json.loads((ROOT / 'releases/slim-cohort.json').read_text())['version']
 TARGETS = {"arm64": "aarch64-apple-darwin", "x86_64": "x86_64-apple-darwin"}
 
 def run(*args, **kwargs):
@@ -57,7 +57,12 @@ def main():
     options = parser.parse_args()
     sys.path.insert(0, str(ROOT / 'tools/release'))
     from cohort import load, validate_sources
-    problems = validate_sources(ROOT, load(ROOT), 'macos-'+options.arch)
+    cohort = load(ROOT, slim=True)
+    target = 'macos-' + options.arch
+    if (target not in cohort['targets'] or options.version != cohort['version']
+            or options.release_channel != 'developer_preview'):
+        parser.error("Use the exact private slim cohort identity, architecture and channel")
+    problems = validate_sources(ROOT, cohort, target)
     if problems: raise ValueError('; '.join(problems))
     VERSION = options.version
     bundle_version = options.bundle_version or numeric_bundle_version(VERSION)
@@ -100,10 +105,10 @@ def main():
         resources = contents / "Resources"
         binaries.mkdir(parents=True)
         resources.mkdir()
-        for binary in ("tech2-emu", "chipsoft-probe", "chipsoft-vin", "nano-usb-probe", "opensaab-security", "opensaab-reports", "opensaab-connection", "opensaab-mdi", "opensaab-mcp"):
+        for binary in ("tech2-emu", "chipsoft-probe", "chipsoft-vin", "nano-usb-probe", "opensaab-security", "opensaab-reports", "opensaab-connection", "opensaab-mdi", "opensaab-mcp", "opensaab-tech2-companion"):
             shutil.copy2(rust_target_dir / target_triple / "release" / binary, binaries / binary)
-        run("xcrun", "swiftc", "-O", "-target", f"{architecture}-apple-macos12.0", "-framework", "AppKit", "-framework", "Security", "-framework", "CoreBluetooth", "-framework", "IOBluetooth", "-framework", "IOKit",
-            SOURCES / "Launcher.swift", SOURCES / "MCPBinding.swift", SOURCES / "ShellCore.swift", SOURCES / "NanoAdapterWorkflow.swift", SOURCES / "MdiAdapterWorkflow.swift", SOURCES / "PrivateAutomation.swift", SOURCES / "BundledRuntime.swift", SOURCES / "ShellChecks.swift", SOURCES / "DesignChecks.swift", SOURCES / "SecurityStatus.swift", SOURCES / "VehicleStatusView.swift", SOURCES / "UIParityChecks.swift", SOURCES / "USBTerminationObserver.swift", SOURCES / "USBAdapterDiscovery.swift", SOURCES / "USBAdapterChooser.swift", SOURCES / "USBChooserChecks.swift", SOURCES / "SecurityWorkflow.swift", SOURCES / "DtcReports.swift", SOURCES / "SupportReports.swift", SOURCES / "MenuShortcuts.swift", SOURCES / "EngineStartup.swift", SOURCES / "MacBluetoothTransport.swift", SOURCES / "MacBluetoothWorkflow.swift", SOURCES / "BluetoothActions.swift", SOURCES / "MacBluetoothChecks.swift", SOURCES / "MacMXFirmwareBridge.swift", ROOT / "shared/apple-mx/AppleMXFirmwareBridge.swift", ROOT / "shared/apple-bluetooth/AppleBLETransport.swift", "-o", binaries / "OpenSAAB")
+        run("xcrun", "swiftc", "-O", "-target", f"{architecture}-apple-macos12.0", "-framework", "AppKit", "-framework", "AVFoundation", "-framework", "CoreMedia", "-framework", "CoreVideo", "-framework", "Security", "-framework", "CoreBluetooth", "-framework", "IOBluetooth", "-framework", "IOKit", "-framework", "IOUSBHost",
+            SOURCES / "Launcher.swift", SOURCES / "SlimHome.swift", SOURCES / "SlimSimulation.swift", SOURCES / "SlimChecks.swift", SOURCES / "VinPrivacy.swift", SOURCES / "OpenSAABVideoRecorder.swift", SOURCES / "MCPBinding.swift", SOURCES / "ShellCore.swift", SOURCES / "NanoAdapterWorkflow.swift", SOURCES / "MdiAdapterWorkflow.swift", SOURCES / "PrivateAutomation.swift", SOURCES / "BundledRuntime.swift", SOURCES / "ShellChecks.swift", SOURCES / "DesignChecks.swift", SOURCES / "SecurityStatus.swift", SOURCES / "VehicleStatusView.swift", SOURCES / "UIParityChecks.swift", SOURCES / "USBTerminationObserver.swift", SOURCES / "USBAdapterDiscovery.swift", SOURCES / "USBAdapterChooser.swift", SOURCES / "USBChooserChecks.swift", SOURCES / "SecurityWorkflow.swift", SOURCES / "Tech2Companion.swift", SOURCES / "DtcReports.swift", SOURCES / "SupportReports.swift", SOURCES / "MenuShortcuts.swift", SOURCES / "EngineStartup.swift", SOURCES / "MacBluetoothTransport.swift", SOURCES / "MacBluetoothWorkflow.swift", SOURCES / "BluetoothActions.swift", SOURCES / "MacBluetoothChecks.swift", SOURCES / "MacMXFirmwareBridge.swift", ROOT / "shared/apple-mx/AppleMXFirmwareBridge.swift", ROOT / "shared/apple-bluetooth/AppleBLETransport.swift", "-o", binaries / "OpenSAAB")
         shutil.copy2(EMULATOR / "ui/firmware-catalog.json", resources / "firmware-catalog.json")
         support_dir = resources / "system"
         support_dir.mkdir()
@@ -125,13 +130,13 @@ def main():
                     EMULATOR / "assets/branding/opensaab-t2-logo-official.png",
                     "--out", iconset / f"icon_{points}x{points}{suffix}.png", stdout=subprocess.DEVNULL)
         run("iconutil", "-c", "icns", iconset, "-o", resources / "OpenSAAB.icns")
-        display_name = f"OpenSAAB {VERSION} {'Intel' if architecture == 'x86_64' else 'Apple silicon'}"
+        display_name = f"OpenSAAB {VERSION} {cohort['targets'][target]['display_architecture']}"
         info = dict(CFBundleName=display_name, CFBundleDisplayName=display_name,
             CFBundleIdentifier="com.opensaab.desktop", CFBundleExecutable="OpenSAAB",
             CFBundlePackageType="APPL", CFBundleShortVersionString=VERSION,
             CFBundleVersion=bundle_version, OpenSAABFullVersion=VERSION, CFBundleIconFile="OpenSAAB.icns",
             LSMinimumSystemVersion="12.0", NSHighResolutionCapable=True, OpenSAABBuild=build_id(options.source_commit),
-            OpenSAABReleaseChannel=options.release_channel, OpenSAABSecurityAccessMode="no_operator_password",
+            OpenSAABReleaseDate=cohort["release_date"], OpenSAABReleaseChannel=options.release_channel, OpenSAABSecurityAccessMode="no_operator_password",
             NSBluetoothAlwaysUsageDescription="Read VIN and engine information, and run original-firmware OBDLink MX+ sessions, using an explicitly selected, compatible Bluetooth adapter.")
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
         for file in ("LICENSE", "LICENSING.md", "THIRD_PARTY_NOTICES.md"):
@@ -186,8 +191,11 @@ def main():
             if not options.source_commit or len(options.source_commit) != 40 or any(c not in "0123456789abcdef" for c in options.source_commit):
                 raise SystemExit("Private snapshot packaging requires --source-commit with the pinned predecessor SHA")
             commit, dirty, source_shape = options.source_commit, True, "private_modified_frozen_snapshot"
-        provenance = dict(cohort_sha256=digest(ROOT / 'releases/cohort.json'), bundle_version=bundle_version, release_channel=options.release_channel, security_access_mode="no_operator_password", security_access={"policy":"security-access-password-1","mode":"no_operator_password"}, installed_program_name=artifact_name+".app", program_display_name=display_name, version=VERSION, platform="macos", architecture=architecture, source_commit=commit,
+        provenance = dict(release_date=cohort["release_date"],
+            local_simulation={"image_bytes":714, "storage":"memory", "hardware":False, "console":"bounded typed events"},
+            cohort_sha256=digest(ROOT / 'releases/slim-cohort.json'), bundle_version=bundle_version, release_channel=options.release_channel, security_access_mode="no_operator_password", security_access={"policy":"security-access-password-1","mode":"no_operator_password"}, installed_program_name=artifact_name+".app", program_display_name=display_name, version=VERSION, platform="macos", architecture=architecture, source_commit=commit,
             source_dirty=dirty, firmware_included=bool(support_inputs), diagnostic_card_included=False,
+            tech2_companion={"package":"opensaab-tech2-companion", "version":re.search(r'^version\s*=\s*"([^"]+)"', (ROOT / "shared/tech2-companion/Cargo.toml").read_text(), re.M).group(1), "keyspan_transport":"apple-iousbhost"},
             support_profile="android-approved" if support_inputs else "import-only",
             support_files=support if support_inputs else {}, signing="ad-hoc; not notarized",
             minimum_macos="12.0", rust_target=target_triple,

@@ -40,6 +40,7 @@ final class HeaderStack: NSStackView {
 final class ActionButton: NSButton {
   override var acceptsFirstResponder: Bool { true }
   override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+  var modeIcon: String?
   var summaryStyle = false
   var quietStyle = false
   var activeStyle = false { didSet { needsDisplay = true } }
@@ -81,7 +82,7 @@ final class ActionButton: NSButton {
     NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 8, yRadius: 8).fill()
   }
   override func draw(_ dirtyRect: NSRect) {
-    let primary = title == "Connect and start"
+    let primary = title == "Connect and start" || title == "Continue"
     let base = primary ? WorkspaceTheme.primary : (activeStyle ? WorkspaceTheme.button : (quietStyle ? WorkspaceTheme.surface : WorkspaceTheme.button))
     let fill = isEnabled ? base : base.blended(withFraction: 0.45, of: background) ?? base
     // Darken pressed controls to preserve text contrast, including the primary action.
@@ -92,6 +93,7 @@ final class ActionButton: NSButton {
     let edge = (primary || activeStyle) && isEnabled ? (activeStyle ? WorkspaceTheme.primaryBorder : WorkspaceTheme.primary) : WorkspaceTheme.border
     edge.withAlphaComponent(quietStyle && !activeStyle && !hovering && !isHighlighted ? 0.45 : 1).setStroke()
     shape.stroke()
+    if let icon = modeIcon { drawMode(icon); return }
     if summaryStyle {
       let lines = title.components(separatedBy: "\n")
       for (index, line) in lines.prefix(3).enumerated() {
@@ -224,6 +226,7 @@ final class MenuAction {
   let action: () -> Void
   init(_ action: @escaping () -> Void) { self.action = action }
 }
+enum WorkspaceMode { case emulator, physicalTech2 }
 final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var window: NSWindow!, store: FirmwareStore
   var session: EmulatorSession?, timer: Timer?, eventMonitor: Any?, busy = false, quitting = false
@@ -258,6 +261,14 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
   let railScroll = NSScrollView()
   let railPanel = NSView(), workspaceHeader = NSStackView()
   var sessionSectionLabel: NSTextField?
+  var workspaceSectionLabel: NSTextField?, workspaceTitleLabel: NSTextField?
+  let landing = NSView()
+  var showingHome = true, checkingLayout = false
+  var modesButton: ActionButton?, homeSettings: ActionButton?, homeDiagnostics: ActionButton?
+  var workspaceMode: WorkspaceMode = .emulator
+  var companionPanel: Tech2CompanionPanel?
+  lazy var videoRecorder = OpenSAABVideoRecorder(stateDirectory: state, shell: self)
+  private var vinObserverId: UUID?
   var expandButton: ActionButton?, keypadToggleButton: ActionButton?
   var expanded = false, keypadVisible = false, layoutMode = ""
   var layoutConstraints: [NSLayoutConstraint] = []
@@ -276,6 +287,20 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
     self.catalog = catalog
     store = try FirmwareStore(state: state, catalog: catalog)
     super.init()
+    vinObserverId = VinPrivacy.observe { [weak self] in
+      DispatchQueue.main.async { self?.renderVehicleStatus() }
+    }
+  }
+  func lcdShowsVinNow() -> Bool {
+    guard let run = session?.run else { return false }
+    for name in ["screen.txt", "native-dtc-screen.txt"] {
+      let url = run.appendingPathComponent(name)
+      if let data = try? Data(contentsOf: url), data.count <= 8192,
+         let text = String(data: data, encoding: .utf8), VinPrivacy.contains(text) {
+        return true
+      }
+    }
+    return false
   }
   func label(_ text: String, size: CGFloat = 13) -> NSTextField {
     let l = NSTextField(wrappingLabelWithString: text)
@@ -324,7 +349,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let menu = NSMenu()
     let app = NSMenuItem()
     let sub = NSMenu()
-    sub.addItem(withTitle: "About OpenSAAB T2", action: #selector(about), keyEquivalent: "")
+    sub.addItem(withTitle: "About OpenSAAB", action: #selector(about), keyEquivalent: "")
       .target = self
     sub.addItem(.separator())
     sub.addItem(
@@ -337,22 +362,22 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
       contentRect: NSRect(x: 0, y: 0, width: 1060, height: 740),
       styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false
     )
-    window.title = "OpenSAAB \(shellVersion) \(shellArchitectureLabel)"
+    window.title = shellProgramName
     window.minSize = NSSize(width: 500, height: 600)
     window.backgroundColor = background
     window.contentView?.wantsLayer = true
     window.contentView?.layer?.backgroundColor = background.cgColor
     window.delegate = self
     window.isReleasedWhenClosed = false
-    let brand = label("OpenSAAB T2", size: 15)
+    let brand = label("OpenSAAB", size: 15)
     brand.font = .boldSystemFont(ofSize: 15)
     brand.maximumNumberOfLines = 1
     let identity = label(shellVersion + " · " + shellArchitectureLabel, size: 10)
     identity.textColor = WorkspaceTheme.muted
     let branding = stack([brand,identity],vertical:true); branding.spacing = 2
-    let more = ActionButton("⋮", minHeight: 36) { [weak self] in self?.appMenu() }
+    let more = ActionButton("⚙", minHeight: 36) { [weak self] in self?.appMenu() }
     more.quietStyle = true
-    more.setAccessibilityLabel("App menu")
+    more.setAccessibilityLabel("Settings")
     appMenuButton = more
     more.widthAnchor.constraint(equalToConstant: 36).isActive = true
     let logo = NSImageView()
@@ -370,9 +395,6 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
     offline = ActionButton("Run without an adapter") { [weak self] in self?.start() }
     offline.quietStyle = true
     firmwareButton = ActionButton("Firmware selection") { [weak self] in self?.firmwareDialog() }
-    let support = ActionButton("Donate · Support OpenSAAB", minHeight: 32) { [weak self] in self?.projectSupport() }
-    support.quietStyle = true
-    support.font = .systemFont(ofSize: 12, weight: .medium)
     for l in [vehicle, status, selection] {
       l.textColor = foreground
       l.font = .systemFont(ofSize: 13)
@@ -388,11 +410,12 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
     summary.heightAnchor.constraint(equalToConstant:58).isActive = true
     vehicleSummaryButton = summary
     securityActionButton = ActionButton("Get security access") { self.securityAction() }
+    securityActionButton.isHidden = true
     let sessionLabel = sectionLabel("SESSION")
     sessionSectionLabel = sessionLabel
     let softwareLabel = sectionLabel("DIAGNOSTIC SOFTWARE")
     selection.font = .systemFont(ofSize: 12, weight: .medium)
-    let softwareHelp = label("Change software in App menu.", size: 12)
+    let softwareHelp = label("Change software in Settings.", size: 12)
     softwareHelp.textColor = WorkspaceTheme.muted
     let offlineHelp = label("Offline mode does not connect to a vehicle.", size: 12)
     offlineHelp.textColor = WorkspaceTheme.muted
@@ -411,6 +434,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
       v.widthAnchor.constraint(equalTo: rail.widthAnchor).isActive = true
     }
     rail.setCustomSpacing(12, after: offlineHelp)
+    rail.setCustomSpacing(12, after: software)
     railScroll.hasVerticalScroller = true
     railScroll.autohidesScrollers = true
     railScroll.drawsBackground = false
@@ -429,16 +453,26 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
     main.orientation = .vertical
     main.alignment = .leading
     main.spacing = 6
-    let workspaceTitle = stack([sectionLabel("TECH 2"), label("Diagnostic workspace", size: 16)], vertical: true)
+    let wsSec = sectionLabel("WORKSPACE")
+    let wsTitle = label("Tech 2 Emulator", size: 16)
+    workspaceSectionLabel = wsSec
+    workspaceTitleLabel = wsTitle
+    let workspaceTitle = stack([wsSec, wsTitle], vertical: true)
     workspaceTitle.spacing = 2
+    let modes = ActionButton("Modes", minHeight: 32) { [weak self] in self?.returnToModes() }
+    modes.quietStyle = true
+    modes.widthAnchor.constraint(equalToConstant: 84).isActive = true
+    modesButton = modes
     let expand = ActionButton("Expand screen", minHeight: 32) { [weak self] in self?.toggleExpanded() }
     expand.quietStyle = true; expand.font = .systemFont(ofSize: 12, weight: .medium)
     expand.widthAnchor.constraint(equalToConstant: 124).isActive = true
     expandButton = expand
     workspaceHeader.orientation = .horizontal
     workspaceHeader.alignment = .centerY
+    workspaceHeader.spacing = 8
     workspaceHeader.addArrangedSubview(workspaceTitle)
     workspaceHeader.addArrangedSubview(NSView())
+    workspaceHeader.addArrangedSubview(modes)
     workspaceHeader.addArrangedSubview(expand)
     let soft = stack(
       zip(["S1", "S2", "S3", "S4"], [10, 6, 7, 8]).map { name, code in
@@ -529,16 +563,17 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
     body.spacing = 12
     body.addArrangedSubview(railPanel)
     body.addArrangedSubview(main)
-    let shell = NSStackView(views: [body, support])
-    shell.orientation = .vertical
-    shell.alignment = .leading
-    shell.spacing = 8
-    body.widthAnchor.constraint(equalTo: shell.widthAnchor).isActive = true
-    support.widthAnchor.constraint(equalTo: shell.widthAnchor).isActive = true
-    support.heightAnchor.constraint(equalToConstant: 32).isActive = true
-    window.contentView!.addSubview(shell)
-    pin(shell, inside: window.contentView!, inset: 10)
+    // Keep panel fitting sizes from resizing the window when switching modes.
+    let canvas = NSView(frame: window.contentView!.bounds)
+    canvas.autoresizingMask = [.width, .height]
+    window.contentView!.addSubview(canvas)
+    canvas.addSubview(body)
+    pin(body, inside: canvas, inset: 10)
+    canvas.addSubview(landing)
+    pin(landing, inside: canvas, inset: 0)
+    displayLanding(preview: true)
     arrange()
+    if checkingLayout { return }
     let t = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in self?.tick() }
     timer = t
     RunLoop.main.add(t, forMode: .common)
@@ -547,6 +582,9 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
     mcpBinding?.start()
     eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
       guard let self = self, self.window.isKeyWindow, !event.modifierFlags.contains(.command) else {
+        return event
+      }
+      if self.showingHome || self.workspaceMode != .emulator || self.window.firstResponder is NSTextView {
         return event
       }
       if event.keyCode == 48 {
@@ -569,14 +607,14 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
     window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
     if let error = setupError { showError(error) }
-    else if store.selected == nil { firmwareDialog() }
   }
   func windowDidResize(_ notification: Notification) { arrange() }
   func arrange() {
     guard let content = window?.contentView else { return }
     let size = content.bounds.size
     let wide = size.width >= 720 && size.width > size.height
-    let mode = expanded ? "expanded" : (wide ? "wide" : "compact")
+    let physical = workspaceMode == .physicalTech2
+    let mode = physical ? "physical" : (expanded ? "expanded" : (wide ? "wide" : "compact"))
     keypadPanel.isHidden = !keypadVisible
     keypadToggleButton?.activeStyle = keypadVisible
     guard mode != layoutMode else { lcd.needsDisplay = true; return }
@@ -586,13 +624,13 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
     sessionSectionLabel?.isHidden = !wide && !expanded
     rail.spacing = !wide && !expanded ? 5 : 6
     NSLayoutConstraint.deactivate(layoutConstraints)
-    railPanel.isHidden = expanded
-    workspaceHeader.isHidden = !wide && !expanded
+    railPanel.isHidden = expanded || physical
+    workspaceHeader.isHidden = false
     expandButton?.title = expanded ? "Show header" : "Expand screen"
     expandButton?.setAccessibilityLabel(expandButton?.title ?? "Expand screen")
-    body.orientation = wide || expanded ? .horizontal : .vertical
-    body.alignment = wide || expanded ? .top : .leading
-    if expanded {
+    body.orientation = wide || expanded || physical ? .horizontal : .vertical
+    body.alignment = wide || expanded || physical ? .top : .leading
+    if expanded || physical {
       layoutConstraints = [main.widthAnchor.constraint(equalTo: body.widthAnchor),
                            main.heightAnchor.constraint(equalTo: body.heightAnchor)]
     } else if wide {
@@ -604,7 +642,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
       // A proportional, scrollable header preserves the minimum window size.
       // Fixed preferred heights also participate in AppKit's window fitting size.
       let height = railPanel.heightAnchor.constraint(equalTo: body.heightAnchor, multiplier: 0.37)
-      height.priority = .defaultHigh
+      height.priority = NSWindowSizing.preferred
       layoutConstraints = [railPanel.widthAnchor.constraint(equalTo: body.widthAnchor),
         height,
         railPanel.heightAnchor.constraint(lessThanOrEqualToConstant: 202),
@@ -620,6 +658,8 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
     connect.isEnabled = !busy && session == nil
     offline.isEnabled = !busy && session == nil
     firmwareButton.isEnabled = !busy
+    // The idle command lives in Actions. Keep the active job's in-place cancel/continue affordance.
+    securityActionButton?.isHidden = securityJob == nil && securityTransferRun == nil
     securityActionButton?.isEnabled = !busy || securityJob != nil
   }
   func securityObservation() -> [String:String] {
@@ -659,6 +699,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
     session?.key(code)
   }
   func tick() {
+    guard (!showingHome && workspaceMode == .emulator) || session != nil || busy else { return }
     if Date().timeIntervalSince(securityPoll) >= 1 { updateSecurity() }
     renderVehicleStatus()
     guard let current = session, !busy else { return }
@@ -787,7 +828,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
     recordAppError(text, kind: "session_error")
     status.stringValue = text
     let a = NSAlert()
-    a.messageText = "OpenSAAB T2"
+    a.messageText = "OpenSAAB"
     a.informativeText = text
     a.addButton(withTitle: "OK")
     a.addButton(withTitle: "Report problem…")
@@ -854,13 +895,17 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
       workflow.onComplete = { report in finish?(report); NSApp.reply(toApplicationShouldTerminate:true) }
       workflow.stop(); return .terminateLater
     }
-    if busy {
+    if busy || companionPanel?.isBusy == true {
+      companionPanel?.cancelActiveWork()
       _ = securityJob?.cancel()
       cancellation?.cancel()
       downloadTask?.cancel()
       status.stringValue = "Finishing the current operation. Please close again shortly."
       return .terminateCancel
     }
+    companionPanel?.leaveWorkspace()
+    if videoRecorder.isRecording { videoRecorder.stop(reason: "App closing") }
+    if let id = vinObserverId { VinPrivacy.removeObserver(id); vinObserverId = nil }
     if session == nil { return .terminateNow }
     guard !quitting else { return .terminateLater }
     quitting = true
@@ -872,7 +917,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
   func showError(_ text: String) {
     recordAppError(text)
     status.stringValue = text
-    textDialog("OpenSAAB T2", text)
+    textDialog("OpenSAAB", text)
   }
   func textDialog(_ title: String, _ text: String) {
     let a = NSAlert()
@@ -907,7 +952,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
   @objc func about() {
     textDialog(
-      "OpenSAAB T2 · macOS \(shellVersion)",
+      "OpenSAAB · macOS \(shellVersion)",
       "Native \(shellArchitectureLabel) · Android-reference interface\n\nOriginal firmware menus, keypad, offline mode and diagnostic-language selection. Application controls currently remain English.\n\nUSB adapters: Chipsoft Pro and the VCX Nano preview verify identity and a fresh VIN before opening the diagnostic menus. The native MDI preview uses the Android-reference shared USB transport and original guest menus; exact-build hardware checks are required. Bluetooth adapters: OBDLink MX+ (owner unit STN2255 v5.12.4) uses Connect and start: fresh VIN discovery, adapter release, then the original firmware read-only over the same MX+ on the Android preview.18 MX+ engine; Mac hardware validation is pending. Legacy Carista EVO / vLinker MC+ support is limited to VIN and Trionic 8 engine reads; native I-bus diagnostics and SW-CAN wake are unavailable. Exact-build live workflows require separate hardware validation. Normal USB connections use Full session regardless of old limited-mode preferences. Security collection is a separate workflow; processing offers Resume in Full session. This preview does not qualify ECM Add/Remove. Security processing/import and passive saved DTC reports use the shared Rust workers."
     )
   }
@@ -921,7 +966,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     // Keyboard/AX activation may leave the cursor anywhere. Anchor the menu to
     // its visible trigger; expanded mode falls back from hidden ⋮ to Actions.
-    let trigger = [anchor,appMenuButton,actionsButton].compactMap{$0}.first {
+    let trigger = [anchor,appMenuButton,actionsButton,homeSettings,homeDiagnostics].compactMap{$0}.first {
       $0.window === window && !$0.isHiddenOrHasHiddenAncestor
     }
     guard let trigger = trigger else { return }
@@ -937,27 +982,15 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
     textDialog("Firmware controls", "Scroll or swipe ↑ / ↓ to move one item. Hold for ENTER. EXIT returns inside firmware; it does not stop emulation. Keypad contains all firmware keys.")
   }
   func appMenu() {
-    var items: [(String, () -> Void)] = []
-    if session != nil { items.append(("Stop emulation", { self.stop() })) }
-    items += [
-      ("Run without an adapter", { self.start() }),
-      ("Firmware selection", { self.firmwareDialog() }),
-      ("Preferences", { self.unavailable("Preferences") }),
-      ("AI control (MCP)", { self.mcpControl() }),
-      ("Import runtime folder", { self.importDialog() }),
-      ("Adapter & advanced tools", { self.bluetoothTools() }),
-      ("Report issue", { self.reportIssue() }),
-      ("Console", { self.textDialog("Console", String((self.session?.consoleText ?? self.lastConsole).suffix(10000))) }),
-      ("Check for updates", { self.unavailable("Check for updates") }),
-      ("About / Support", { self.projectSupport() }),
-      ("Firmware controls help", { self.controlsHelp() }),
-    ]
-    popup(items,anchor:appMenuButton)
+    var items = settingsEntries()
+    if session != nil { items.insert(("Stop emulation", { self.stop() }), at: 0) }
+    items.append(("Diagnostics", { self.diagnosticsMenu() }))
+    popup(items, anchor: appMenuButton)
   }
   func actions() {
     // Same order as Android ChipsoftUsbActivity.showActions().
     var items: [(String, () -> Void)] = [
-      (securityJob != nil ? "Cancel security processing" : "Get security access", { self.securityAction() }),
+      (securityActionButton.title, { self.securityAction() }),
       ("ECU information", { if self.session == nil {self.bluetoothRead("ecm_info")} else {self.menuShortcut("ecu_info", "ECU information")} }),
       ("Original menus", { self.originalMenus() }),
       ("Read engine codes — HS-CAN", { self.engineStartupAction() }),
@@ -970,7 +1003,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
     items.append((expanded ? "Show header" : "Expand screen", {
       self.toggleExpanded()
     }))
-    items.append(("App menu", { self.appMenu() }))
+    items.append(("Settings", { self.appMenu() }))
     popup(items,anchor:actionsButton)
   }
   func keypad() {
@@ -1304,6 +1337,11 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
       if args == ["--mdi-workflow-test"] { try MdiWorkflowChecks.run();return }
       if args == ["--self-test"] {
         try ShellChecks.unit(catalog: catalog)
+        return
+      }
+      if args.count == 2 && args[0] == "--slim-checks" {
+        try SlimChecks.run(output: URL(fileURLWithPath: args[1], isDirectory: true),
+                           binaries: binaries, catalog: catalog)
         return
       }
       if args.count == 3 && args[0] == "--design-checks" {

@@ -107,6 +107,42 @@ pub fn validate_reply(before: &[u8], after: &[u8]) -> Result<()> {
         "API changed unrelated SSA data",
     )
 }
+
+/// Validates an API reply when the operator explicitly submits either `[PRE-AUTH]` or prior-session `[POST-AUTH]`.
+pub fn validate_reply_allowing_post_auth(before: &[u8], after: &[u8]) -> Result<()> {
+    vin(before)?;
+    need(before[0] == 0xb1, "Invalid SSA header")?;
+    need(
+        after.len() == SIZE && after[0] == 0xb1 && after[1] == 0,
+        "Invalid processed SSA header/size",
+    )?;
+    need(vin(before)? == vin(after)?, "API changed VIN")?;
+    need(
+        after[0x26..0x2e].iter().all(|c| (32..=126).contains(c)),
+        "API security code incomplete",
+    )?;
+    let rows = records(before)?;
+    if before[0x26..0x2e].iter().all(|&x| x == 255) {
+        need(!rows.is_empty(), "No collected seeds in SSA")?;
+    }
+    need(rows == records(after)?, "API changed seed record positions")?;
+    let mut allowed = [false; SIZE];
+    allowed[..0x14].fill(true);
+    allowed[0x25] = true;
+    allowed[0x26..0x2e].fill(true);
+    for p in rows {
+        need(
+            before[p..p + 6] == after[p..p + 6],
+            "API changed a seed or algorithm",
+        )?;
+        need(word(after, p + 6) != 65535, "API returned an unfilled key")?;
+        allowed[p + 6..p + 8].fill(true);
+    }
+    need(
+        (0..SIZE).all(|i| before[i] == after[i] || allowed[i]),
+        "API changed unrelated SSA data",
+    )
+}
 pub fn observe(text: &str) -> Value {
     let s = text
         .split_whitespace()

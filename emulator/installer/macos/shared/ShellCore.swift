@@ -6,7 +6,7 @@ import Foundation
 
 #if arch(arm64)
 let shellArchitecture = "arm64"
-let shellArchitectureLabel = "Apple silicon"
+let shellArchitectureLabel = "Apple Silicon"
 #elseif arch(x86_64)
 let shellArchitecture = "x86_64"
 let shellArchitectureLabel = "Intel"

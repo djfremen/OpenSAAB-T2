@@ -1,7 +1,89 @@
 {
   "schema_version": 1,
   "id": "opensaab-interface-1",
+  "slim_development": {
+    "version": "0.3.0-dev.slim.1",
+    "targets": [
+      "android-arm64",
+      "macos-arm64"
+    ],
+    "scope": "Private developer preview. Exact installation and physical verification pending.",
+    "launch": [
+      "Developer Preview",
+      "Continue",
+      "Choose a mode"
+    ],
+    "primary": [
+      "Tech 2 Emulator",
+      "Physical Tech 2"
+    ],
+    "secondary": [
+      "Diagnostics",
+      "Settings"
+    ],
+    "emulator": [
+      "Modes",
+      "Connect and start",
+      "Run without an adapter",
+      "Actions"
+    ],
+    "companion": [
+      "Done",
+      "Read from Tech 2 only",
+      "Simulation",
+      "Console"
+    ],
+    "behavior": [
+      "Picking a mode never starts an adapter scan, sends a command or opens a firmware setup dialog.",
+      "Only show the controls for the current route. Keep the advanced tools under Settings or the relevant device workflow.",
+      "Release active work before leaving a mode. Retain confirmation, cancellation, response validation and import checks.",
+      "Inject binary loads exactly 714 local bytes into simulator memory. Init binary restores the clean synthetic image after confirmation. No edits to the original file or device.",
+      "A cancelled or invalid selection keeps the last good image. Discard it upon leaving Simulation. Synthetic results remain visibly separate from hardware results.",
+      "The bounded console uses local event times, severity, component and predefined messages. Never echo identifiers, image data, paths, raw traffic or security material."
+    ],
+    "differences": {
+      "android-arm64": "Direct USB reader remains read-only. Local Simulation is entered through Open simulator. The separate developer bridge remains opt-in. Android app recording stays available.",
+      "macos-arm64": "Hardware and Simulation selector. Existing Mac hardware workflow with explicit Refresh, per-operation workers and additional tools. No Android recording or test bridge."
+    }
+  },
+  "physical_tech2_serial_development": {
+    "scope": "Private Android ARM64 development only. Version 0.3.0-dev.serial.10. Installation and physical verification pending.",
+    "entry": "Physical Tech 2",
+    "default": "Direct USB / OTG",
+    "opt_in": [
+      "Preferences",
+      "Developer options",
+      "Enable test transports"
+    ],
+    "test_choices": [
+      "Simulation",
+      "Mac bridge"
+    ],
+    "profiles": [
+      "Keyspan USA-19HS",
+      "FTDI FT232R"
+    ],
+    "lifetime": "Test routes start hidden each process. Changing route or cable clears the displayed result, cancels pending consent and waits for release. Never auto-connect or retry.",
+    "read": "Read from Tech 2 only. Require explicit consent per attempt. Direct FTDI may verify entry once during 2–4 seconds of UART silence with a valid status-only packet, within the original deadline. Never repeat a chunk or exit. No emulator firmware, write, service request or vehicle authorization inference.",
+    "display": "Show INIT-AUTH, PRE-AUTH, POST-AUTH or Unknown for saved data. Scroll to results. A failed attempt shows only validated byte count, phase, acknowledgments and cleanup with no current card read.",
+    "timings": "Optional Direct USB timing history, off each time the sheet opens. Keep up to five private attempt summaries with random IDs, elapsed times, fixed events and counts. Exclude payloads, vehicle fields, device identifiers, free text and uploads.",
+    "exchange_recording": "Direct USB only. Require a separate unchecked one-attempt option and explicit Read and record confirmation. Clear on cable or route change. Bound to five private, backup-excluded recordings of UART endpoint requests, replies, results and timing. Warn about VIN and partial card data. Show summaries only and confirm deletion. Exclude raw data from timing summaries, reports and uploads. Offline replay cannot operate hardware.",
+    "test_video": "Private Android ARM64 preview only. Offer Start recording from the first screen. Require a visible Start video action per silent MP4. Show the recording state, UTC, elapsed time and tap markers. Sample only main app views and owned Physical Tech 2 dialogs. End on stop, background or five minutes. Keep three backup-excluded private clips with in-app playback and confirmed deletion. No automatic serial capture, microphone, display projection, sharing or upload.",
+    "result": "Require all 714 bytes, a warm exit acknowledgment and transport closure for the current attempt. Verify the new private file against all received bytes before displaying its NoMoreGlobal card estimate. Show initial, pre-auth, post-auth or unknown with source, observation time and vehicle authorization unknown. Simulated results have no saved file or card estimate. Check the handheld and release after interruption.",
+    "verification": "An emulator, fixture or Mac bridge cannot qualify direct Android USB. Verify each cable on each installed target with independent reference bytes, actual menu return and release.",
+    "simulator_opt_in": "Open simulator confirms test transports for this process and selects Simulation. Preferences remains available. Default to Tech 2 hardware using Direct USB / OTG on a fresh sheet.",
+    "controls": "Offer Connect in Direct USB and Simulation. Confirm hardware opening separately and wait up to 60 seconds for Read or Disconnect. Release without sending on idle expiry or cancellation. Keep the one-shot shortcut for direct reads and separately consented replay recording. Require a fresh confirmed read. Keep the disabled read control separate from Stop and close. Show elapsed time, current phase, validated count, acknowledgment and transport release independently.",
+    "simulation_image": "Simulation only. Inject binary opens the system picker for one local 714-byte file in memory. Leave the active image unchanged on error or cancellation. Init binary confirms restoration of the clean synthetic fixture. Run simulation uses a private snapshot. Never send, execute, save, label as physical, or expose file contents. Discard the imported image when leaving Simulation or dismissing the sheet.",
+    "verbose_console": "Live UTC and elapsed milliseconds, severity, component and fixed events. Show six entries, expand up to 240 in memory. Pause freezes the view only. Clear resets the log. Drop the log at sheet close. Never log payloads, filenames, identifiers, digests or exception text. Stored timing, replay and video retain separate consent."
+  },
   "chipsoft_compatibility_guidance_contract": "chipsoft-compatibility-contract.json",
+  "android_startup_hardening_candidate": {
+    "status": "Source candidate, installed and physical checks pending",
+    "mdi": "Wait for stable USB after each successful switch. Recheck permission, endpoints and configuration before claims. Allow at most two switches with 25 seconds of cumulative settling. Never replay an active transport.",
+    "chipsoft": "Allow Chipsoft J2534 Pro sessions across firmware versions, including 1.5.1. Record firmware for diagnostics. Require a valid identity and successful checked setup of both channels before readiness. Keep identity, transport and cleanup errors distinct.",
+    "reports": "Preserve bounded first-failure context, monotonic event time, and observed attempt version and ABI when available. Keep explicit review and consent.",
+    "updates": "From 0.3.0, use public beta or stable versions and android-arm64 or android-arm32 asset names. Preserve legacy catalog identities. Exclude private development builds."
+  },
   "reference": {
     "repository": "OpenSAAB-T2",
     "revision": "d0e9afcb2992115b0ba96aa57da89d16d02a6c89",
@@ -593,7 +675,7 @@
     }
   },
   "report_review": {
-    "version": 2,
+    "version": 3,
     "review_required": true,
     "automatic_upload": false,
     "consent_label": "I reviewed this report and agree to private upload",
@@ -609,7 +691,9 @@
       "definite_rejection": "Use only when transmission was not attempted or an explicit non-accepting response is known.",
       "uncertain": "Timeout, connection loss after attempted transmission, ambiguous server response or missing/invalid receipt does not establish rejection.",
       "receipt_scope": "Confirms intake receipt only; not email inbox delivery, deduplication, ECU authorization or a repaired vehicle workflow."
-    }
+    },
+    "new_reporting_action": "A new Report issue or health-report action starts with no selected saved artifact. Prepare report collects the current incident. Never automatically open the previous saved review.",
+    "saved_review_choice": "Review saved report is explicit. Show the saved creation time and application version above the immutable JSON. Resuming this Activity from its saved id/hash preserves exact bytes; process loss clears consent. New preparation never inherits consent or a previous receipt."
   },
   "session_end": {
     "scope": [
@@ -940,6 +1024,21 @@
       "development_version": "0.1.0-mdi-huawei.6",
       "public_evidence": "releases/consistent-baseline/ANDROID_MDI_AUTOMATIC_INIT64_2026-10-05.json",
       "exact_public_fresh_install_startup_Stop_pass": true
+    },
+    "cold_usb_handoff_candidate": {
+      "version": "0.3.0-dev.mdistart.1",
+      "status": "source_and_software_checks; physical_pending",
+      "scope": "After changing USB configuration, close the pre-switch descriptor and require one same-VID/PID MDI candidate to remain stable for 8 seconds, with a 25-second absolute deadline. Reopen and independently confirm USB permission, configuration, interface profile and endpoints before any RNDIS/management/vehicle startup. No retry of an active protocol session. Stop/background cancellation remain effective.",
+      "active_configuration": "Reuse already-selected configuration2 except the archived Huawei EVR-L29 Android10 binding, which retains its explicit reset.",
+      "targets": {
+        "android-arm64": "candidate; exact APK and physical checks recorded separately",
+        "android-arm32": "MDI unavailable",
+        "macos-arm64": "not adopted",
+        "macos-x64": "not adopted",
+        "win-x64": "not adopted",
+        "linux-x64": "not adopted",
+        "ios-arm64": "not adopted"
+      }
     }
   },
   "nano_read_diagnostics_candidate": {
@@ -1537,6 +1636,40 @@
     "session_root": "Correlate mdi-sessions/<uuid> with its native child. Keep health, binding and host outcome at the root; resolve firmware outputs at native/.",
     "outcome": "Fixed stage/category and bounded launch/discovery/child-exit facts only. Pre-firmware failures must not fabricate a firmware exit.",
     "cleanup": "Host transport release and native/protocol cleanup remain separate observations. Unknown stays unknown.",
-    "privacy": "Fixed labels, enums, booleans, bounded counts only; no raw workflow error, native output, contact, VIN, serial or other identifier in summaries."
+    "privacy": "Fixed labels, enums, booleans, bounded counts only; no raw workflow error, native output, contact, VIN, serial or other identifier in summaries.",
+    "usb_startup_tracking": {
+      "version": 1,
+      "candidate": "0.3.0-dev.usbtrace.1",
+      "scope": "Android process lifetime; passive inventory every two seconds while foreground; attach/detach when delivered to a live process",
+      "initialization": "Normal Connect action; tracking never opens devices, grants permission or sends commands",
+      "evidence": "Two bounded process histories, ephemeral device slots, attempt UUID, configuration read/selection result, permission and interface claim outcomes; dropped counts explicit",
+      "privacy": "No USB path, serial, descriptors, exception text, packet data, VIN or credentials; ordinary report review and explicit Send preserved",
+      "other_targets": "Shared semantics recorded; non-Android bindings and physical qualification pending"
+    }
+  },
+  "kline_startup_personal_candidate": {
+    "version": "0.3.0-dev.kline.3",
+    "status": "personal_development_candidate",
+    "goal": "One fresh VIN at startup through K-Line, then disconnect",
+    "entry": "Confirm petrol Trionic7 and test context; Continue; USB permission; one automatic VIN attempt",
+    "scope": "Chipsoft Pro reporting exactly1.5.2; ISO14230 pin7,10400 baud, engine11/testerF1, VIN1A90",
+    "qualification": "Static OEM wire/API mapping and authored fixtures; physical OG vehicle verification pending",
+    "preflight": "GET_INFO identity is self-reported; baud readback required; timing query results retained separately; no firmware-image attestation",
+    "privacy": "Bounded local raw trace; explicit review/share; no automatic upload; VIN excluded from ordinary support API",
+    "stop": "No extra VIN after Stop, rotation or late callback; cleanup and USB release remain separate observations",
+    "native_scope": "Only dedicated K-Line worker and generic USB framing; no CAN/CANdi module or firmware assets",
+    "security_access": {
+      "policy": "security-access-password-1",
+      "mode": "unavailable"
+    },
+    "targets": {
+      "android-arm64": "Candidate; installed checks pending",
+      "android-arm32": "Candidate; installed checks pending",
+      "windows-x64": "No binding or package; no inherited qualification",
+      "macos-arm64": "No binding or package; no inherited qualification",
+      "macos-x86_64": "No binding or package; no inherited qualification",
+      "linux-x86_64": "No binding or package; no inherited qualification",
+      "ios-arm64": "No binding or package; no inherited qualification"
+    }
   }
 }

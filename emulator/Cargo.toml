@@ -1,6 +1,6 @@
 [package]
 name = "tech2-emu"
-version = "0.2.30-preview.2"
+version = "0.3.0-dev.writeback.5"
 edition = "2021"
 license = "MPL-2.0"
 rust-version = "1.93"
@@ -17,6 +17,7 @@ mdi-body-read-experiment = []
 openmdi={path="../shared/mdi-protocol"}
 opensaab-adapter-translation={path="../shared/adapter-translation"}
 opensaab-mdi-workflow={path="../shared/mdi-workflow"}
+opensaab-tech2-companion = { version = "=0.2.0-writeback.4", path = "../shared/tech2-companion" }
 opensaab-vlinker-workflow = { version = "=0.1.3", path = "../shared/vlinker-workflow" }
 opensaab-session-evidence = { path = "../shared/session-evidence" }
 m68k = { version = "0.12.1", features = ["serde"] }

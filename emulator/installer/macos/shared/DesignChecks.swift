@@ -14,7 +14,12 @@ enum DesignChecks {
     guard shell.store.selected != nil else { throw ShellError.message("Prepare an isolated firmware selection before checking layouts.") }
     try fm.createDirectory(at: output, withIntermediateDirectories: true)
     shell.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    shell.displayLanding(preview: false)
+    shell.applyWorkspaceMode(.emulator)
     defer { shell.timer?.invalidate(); shell.window.orderOut(nil); if shell.lockFD >= 0 { close(shell.lockFD) } }
+    try layouts(shell: shell, output: output)
+  }
+  static func layouts(shell: Shell, output: URL) throws {
     func visible(_ v: NSView, in content: NSView) -> Bool {
       !v.isHiddenOrHasHiddenAncestor && content.bounds.insetBy(dx: -1, dy: -1).contains(v.convert(v.bounds, to: content))
     }
@@ -46,11 +51,11 @@ enum DesignChecks {
       let wide = width >= 720 && width > height
       try ShellChecks.need(shell.layoutMode == (expanded ? "expanded" : (wide ? "wide" : "compact")), name + " selects responsive layout")
       try ShellChecks.need(shell.lcd.frame.height >= 159 && shell.lcd.frame.width >= 250, name + " keeps usable firmware display")
-      for title in ["S1", "S2", "S3", "S4", "EXIT", "Keypad", "Actions", "Donate · Support OpenSAAB"] {
+      for title in ["S1", "S2", "S3", "S4", "EXIT", "Keypad", "Actions", "Modes"] {
         guard let button = views(content).compactMap({ $0 as? ActionButton }).first(where: { $0.title == title }) else {
           throw ShellError.message("Missing control " + title)
         }
-        let minTarget: CGFloat = title.hasPrefix("Donate") ? 31 : 35
+        let minTarget: CGFloat = title == "Modes" ? 31 : 35
         try ShellChecks.need(visible(button, in: content) && button.bounds.height >= minTarget, name + " keeps " + title + " visible with proportional target")
       }
       try ShellChecks.need(shell.keypadPanel.isHidden == !keypadOpen, name + " keeps docked keypad visibility accurate")
