@@ -135,6 +135,12 @@ def check(path, allow_bundled_support=False, profile_name='arm64', connection_co
                     raise ValueError('Slim package is missing its native provenance')
                 if slim and receipt.pop('mx_worker', None) != slim_package.MX_WORKER:
                     raise ValueError('Missing or incorrect shared MX+ worker selection')
+                if serial_dev and tech2_dev.is_release_companion(receipt.get('version_name', '')):
+                    if receipt.pop('physical_tech2', None) is not True:
+                        raise ValueError('Missing Physical Tech 2 capability flag')
+                elif serial_dev and 'physical_tech2' in receipt:
+                    if receipt.pop('physical_tech2') is not True:
+                        raise ValueError('Invalid Physical Tech 2 capability flag')
                 if not {'source_repository','source_commit','version_name','version_code','source_license'}.issubset(receipt) or set(receipt)-{'source_repository','source_commit','version_name','version_code','source_license','architecture','source_dirty','private_preview','release_date','release_channel','security_access_mode','session_lifecycle_contract_sha256'} or ('architecture' in receipt and receipt['architecture'] != profile.abi) or receipt['source_repository'] != 'https://github.com/djfremen/OpenSAAB-T2' or not re.fullmatch('[0-9a-f]{40}',receipt['source_commit']) or receipt['source_license'] != 'MPL-2.0 AND LGPL-3.0-only':
                     raise ValueError('Unexpected source metadata')
                 if any(key in receipt and type(receipt[key]) is not bool for key in ('source_dirty','private_preview')) or (receipt.get('source_dirty') is True and receipt.get('private_preview') is not True):
