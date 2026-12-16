@@ -181,7 +181,7 @@ public class NanoProbeActivity extends Activity {
         if(nativeFirmware()) {
             start.setVisibility(android.view.View.GONE);channel.setVisibility(android.view.View.GONE);receive.setVisibility(android.view.View.GONE);vin.setVisibility(android.view.View.GONE);
             dtcReport=new DtcReportView(this,"nano",()->nativeDirectory);root.addView(dtcReport);
-            nativeLcd=new ImageView(this);health=new EmulatorHealthMonitor(this,this::cancel);
+            nativeLcd=new ImageView(this);nativeLcd.setContentDescription("Original Tech2 firmware LCD");health=new EmulatorHealthMonitor(this,this::cancel);
             nativeLcdPump=new NativeLcdPump(frame->{
                 if(frame==null){nativeLcd.setImageDrawable(null);return;}
                 if(!running.get() || cancelled || nativeStop.pending())return;
@@ -446,6 +446,7 @@ public class NanoProbeActivity extends Activity {
                         if(rejected!=null){nativeFailure=rejected;readModeRejected=true;}
                         if(line.startsWith("NATIVE_USB_CLOSED cleanup_ok=true "))nativeProtocolCleanupConfirmed=true;
                         if(nativeFirmware()){
+                        if(line.startsWith("LCD:"))VinPrivacy.lcd(line);
                         if(line.contains("NATIVE_USB") || line.startsWith("LCD:") || line.contains("HARNESS") || line.contains("ERROR") || line.startsWith("OUTCOME"))log("FIRMWARE "+line);
                     }else if(count++<256)log("PROBE "+line);}
                 }catch(IOException e){log("Probe output closed: "+e.getMessage());}

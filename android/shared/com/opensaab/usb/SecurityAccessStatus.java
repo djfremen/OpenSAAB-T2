@@ -30,7 +30,19 @@ public final class SecurityAccessStatus {
     public void imported(byte[] ssa,Instant now)throws Exception{
         if(!data.containsKey("processed_utc"))throw new IllegalStateException("No validated server reply");
         data.setProperty("ssa_hash",hash(ssa));data.setProperty("imported_utc",now.toString());data.setProperty("stage","imported");
+        data.remove("granted_utc");data.remove("granted_session");
     }
+    public void evidenceResult(String relativePath){
+        if(relativePath!=null&&!relativePath.isEmpty()&&!relativePath.contains("..")&&!relativePath.startsWith("/"))
+            data.setProperty("evidence_result",relativePath);
+    }
+    public void granted(File session,Instant now){
+        if(!imported())throw new IllegalStateException("No imported security data");
+        if(granted())return;
+        data.setProperty("granted_utc",now.toString());
+        if(session!=null)data.setProperty("granted_session",sessionId(session));
+    }
+    public boolean granted(){return imported()&&data.containsKey("granted_utc");}
     public void failed(Instant now){data.setProperty("failed_utc",now.toString());data.setProperty("stage","failed");}
     public boolean matches(String vin)throws Exception{return data.getProperty("vehicle_hash","").equals(hash(vin.getBytes(StandardCharsets.US_ASCII)));}
     public boolean imported(){return "imported".equals(data.getProperty("stage"));}
@@ -70,6 +82,7 @@ public final class SecurityAccessStatus {
     }
     public String summary(boolean sameSession,boolean connected,boolean cardMatches){
         String stage=data.getProperty("stage","");
+        if(granted()&&cardMatches)return "Security access granted · "+time("granted_utc");
         if(imported()&&cardMatches)return "Post-auth written · "+time("imported_utc");
         if(imported())return "Previous security data · "+time("imported_utc")+"\nCard has changed since this import.";
         String prefix=sameSession?"Security processing":"Previous security processing";
@@ -81,10 +94,12 @@ public final class SecurityAccessStatus {
         String id=data.getProperty("request_id","");
         return "Pre-auth collected: "+time(data.containsKey("pre_auth_utc")?"pre_auth_utc":"started_utc")+"\nPost-auth received: "+time("processed_utc")+
             "\nPost-auth written: "+time("imported_utc")+
+            (granted()?"\nVehicle access granted: "+time("granted_utc"):"")+
             (data.containsKey("failed_utc")?"\nStopped: "+time("failed_utc"):"")+
             "\nProvider: "+data.getProperty("provider","not recorded")+(id.isEmpty()?"":"\nRequest: "+id)+
             (imported()&&!cardMatches?"\n\nCard has changed since this import.":"")+
-            (imported()&&cardMatches?"\n\nProcessed SSA data is loaded on the card. Live vehicle acceptance has not been verified. Continue your task in the firmware.":"")+
+            (granted()&&cardMatches?"\n\nLive vehicle acceptance confirmed in original firmware.":"")+
+            (imported()&&cardMatches&&!granted()?"\n\nProcessed SSA data is loaded on the card. Live vehicle acceptance has not been verified. Continue your task in the firmware.":"")+
             (imported()?"\n\n"+ageDetails(cardMatches,Instant.now()):"");
     }
     public void save(File file)throws Exception{
@@ -99,7 +114,7 @@ public final class SecurityAccessStatus {
             try(InputStream in=new FileInputStream(file)){status.data.load(in);}
             if(!"1".equals(status.data.getProperty("schema")))return null;
             Instant.parse(status.data.getProperty("started_utc"));
-            for(String key:new String[]{"pre_auth_utc","processed_utc","imported_utc","failed_utc"})if(status.data.containsKey(key))Instant.parse(status.data.getProperty(key));
+            for(String key:new String[]{"pre_auth_utc","processed_utc","imported_utc","granted_utc","failed_utc"})if(status.data.containsKey(key))Instant.parse(status.data.getProperty(key));
             if(!status.data.getProperty("vehicle_hash","").matches("[a-f0-9]{64}"))return null;
             if(!Arrays.asList("processing","processed","imported","failed").contains(status.data.getProperty("stage")))return null;
             if(status.imported()&&(!status.data.containsKey("processed_utc")||!status.data.containsKey("imported_utc")||!status.data.getProperty("ssa_hash","").matches("[a-f0-9]{64}")))return null;

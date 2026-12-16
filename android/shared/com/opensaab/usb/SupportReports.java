@@ -81,7 +81,7 @@ public final class SupportReports {
         if(health.isFile()&&health.length()<4096)try{
             JSONObject raw=FirmwareStore.json(health),safe=new JSONObject();
             String reason=raw.optString("reason");
-            if(Arrays.asList("ui_unresponsive","emulator_heartbeat_missing","input_without_display_response","unexpected_emulator_exit","vehicle_network_failure").contains(reason)){
+            if(Arrays.asList("ui_unresponsive","emulator_heartbeat_missing","input_without_display_response","unexpected_emulator_exit","vehicle_network_failure","adapter_cleanup_failure","offline_session_failure").contains(reason)){
                 safe.put("reason",reason).put("utc",java.time.Instant.parse(raw.getString("utc")).toString());
                 for(String key:new String[]{"elapsed_ms","heartbeat_age_ms","input_wait_ms","ui_delay_ms","orientation_start","orientation_end","pause_count","resume_count"})if(raw.opt(key) instanceof Number)safe.put(key,raw.getLong(key));
                 String sessionId=raw.optString("session_id");if(sessionId.matches("(?:chipsoft|native|offline|mdi|mongoose)-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"))safe.put("session_id",sessionId);
@@ -154,12 +154,20 @@ public final class SupportReports {
             String errorSession=error.optString("session_id"),healthSession=incident==null?"":incident.optString("session_id");
             error.put("incident_relation",errorSession.isEmpty()||healthSession.isEmpty()?"unknown":errorSession.equals(healthSession)?"same_session":"different_session");
             report.put(name,error);}catch(Exception ignored){}}
-        int remaining=65536-report.toString(2).getBytes(StandardCharsets.UTF_8).length-1024;
-        JSONObject tracking=UsbStartupTracking.collect(Math.max(0,Math.min(16000,remaining/2)));
-        if(tracking!=null){report.put("usb_tracking",tracking);
-            // Pretty printing can expand a deeply nested timeline. Preserve existing evidence first.
-            if(report.toString(2).getBytes(StandardCharsets.UTF_8).length>65536)report.remove("usb_tracking");}
+        int remaining=ReportArtifacts.MAX_JSON-report.toString(2).getBytes(StandardCharsets.UTF_8).length;
+        if(remaining>0)includeTracking(report,UsbStartupTracking.collect(Math.min(16000,remaining)));
         return report;
+    }
+    static void includeTracking(JSONObject report,JSONObject tracking)throws JSONException {
+        if(tracking==null)return;
+        JSONArray runs=tracking.getJSONArray("tracking_runs");
+        report.put("usb_tracking",tracking);
+        // Measure the actual reviewed JSON. Shrink the timeline before dropping it.
+        while(runs.length()>0){
+            if(report.toString(2).getBytes(StandardCharsets.UTF_8).length<=ReportArtifacts.MAX_JSON)return;
+            UsbStartupTracking.Journal.trimRun(runs);
+        }
+        report.remove("usb_tracking");
     }
     public static File save(Context c,JSONObject report)throws Exception{return saveText(c,report.toString(2));}
     public static File saveText(Context c,String frozenJson)throws Exception{

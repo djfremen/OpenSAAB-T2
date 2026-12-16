@@ -46,7 +46,9 @@ public final class ChipsoftUsbActivity extends Activity {
     boolean dtcRead;
     TextView engineCodes;
     Button continueDiagnostics;
-    boolean fullNative,keyStatus,audible,seeds,vinCheck,symbolOnly,nativeFirmware,receiveTest;volatile File nativeDirectory;ImageView nativeLcd;final Handler lcdHandler=new Handler(Looper.getMainLooper());volatile boolean cancelled; boolean pending,foreground;
+    boolean fullNative,keyStatus,audible,seeds,vinCheck,symbolOnly,nativeFirmware,receiveTest;volatile File nativeDirectory;ImageView nativeLcd;final Handler lcdHandler=new Handler(Looper.getMainLooper());volatile boolean cancelled;
+    // Set when Security Access processing closes the firmware on purpose; its non-zero exit is expected.
+    volatile boolean securityHandoff; boolean pending,foreground;
     volatile ServerSocket server; volatile Socket client;
     volatile boolean unexpectedDisconnect;
     final RequestGate requests=new RequestGate(); String permission;long permissionEpoch;
@@ -99,7 +101,7 @@ public final class ChipsoftUsbActivity extends Activity {
             menuShortcut=new FirmwareMenuController(this,target,()->nativeDirectory,()->foreground&&running.get()&&!cancelled,this::sendMenuKey);
             root.addView(menuShortcut);
             dtcReport=new DtcReportView(this,"chipsoft",()->nativeDirectory);root.addView(dtcReport);
-            nativeLcd=new ImageView(this);
+            nativeLcd=new ImageView(this);nativeLcd.setContentDescription("Original Tech2 firmware LCD");
             health=new EmulatorHealthMonitor(this,this::stop);
             lcdPump=new NativeLcdPump(frame->{if(frame!=null){if(!running.get()||cancelled)return;health.frame();if(controls!=null)controls.showFirstUseGuide();}if(frame==null)nativeLcd.setImageDrawable(null);else nativeLcd.setImageBitmap(frame);});
             lcdHandler.postDelayed(new Runnable(){public void run(){if(securityAccess!=null)securityAccess.refresh();if(menuShortcut!=null)menuShortcut.refresh();if(ignitionStatus!=null)ignitionStatus.refresh(nativeDirectory,running.get() && !cancelled);updateWorkspace();if(!isFinishing())lcdHandler.postDelayed(this,(securityAccess!=null&&securityAccess.navigating())||(menuShortcut!=null&&menuShortcut.active())?100:1000);}},1000);
@@ -311,7 +313,7 @@ public final class ChipsoftUsbActivity extends Activity {
         long epoch=requests.begin();if(manager.hasPermission(selected))start(selected,epoch);
         else {pending=true;permissionEpoch=epoch;Intent i=new Intent(permission).setPackage(getPackageName()).putExtra("epoch",epoch);manager.requestPermission(selected,PendingIntent.getBroadcast(this,(int)epoch,i,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT));log("Waiting for Android USB permission");}
     }
-    void start(UsbDevice d,long epoch){if(!foreground || !requests.consume(epoch) || !running.compareAndSet(false,true))return;cancelled=false;mcpProcess=null;nativeDirectory=null;nativeStop.reset();sessionCleanupConfirmed=false;unexpectedDisconnect=false;long generation=vehicleGeneration;
+    void start(UsbDevice d,long epoch){if(!foreground || !requests.consume(epoch) || !running.compareAndSet(false,true))return;cancelled=false;mcpProcess=null;nativeDirectory=null;nativeStop.reset();sessionCleanupConfirmed=false;securityHandoff=false;unexpectedDisconnect=false;long generation=vehicleGeneration;
         if(vinSummary!=null)vinSummary.setText("Reading VIN from vehicle…");
         if(engineCodes!=null)engineCodes.setText("Reading fresh VIN, then engine codes…");
         new Thread(()->probe(d,nativeFirmware || dtcRead,null,generation),"chipsoft-usb").start();}
@@ -330,7 +332,7 @@ public final class ChipsoftUsbActivity extends Activity {
         VehicleIdentity identified=null;
         ChipsoftIdentity adapterIdentity=new ChipsoftIdentity();
         UsbDeviceConnection conn=null;UsbInterface ctl=null,data=null;UsbEndpoint rx=null,tx=null;
-        boolean ctlClaim=false,dataClaim=false,quit=false,clean=true; boolean forcedTermination=false; Integer childExit=null; String usbRelease="not_attempted",protocolCleanup="unknown";
+        boolean ctlClaim=false,dataClaim=false,quit=false,abort=false,clean=true; boolean forcedTermination=false; Integer childExit=null; String usbRelease="not_attempted",protocolCleanup="unknown";
         UsbRequest read=null;boolean queued=false;PrintWriter out=null;java.lang.Process child=null;
         File run=new File(getFilesDir(),"chipsoft-"+java.util.UUID.randomUUID());
         FirmwareGate.Lease firmwareLease=null;
@@ -388,12 +390,13 @@ public final class ChipsoftUsbActivity extends Activity {
                 if(nativeFirmware){progress.stage(ConnectionAttempt.Stage.FIRMWARE_START);builder.environment().put("OPENSAAB_PERFORMANCE_DIR",run.getAbsolutePath());}
                 DemandStartup.configure(this,builder);
                 checkStartupCancellation(generation);
-                child=builder.redirectErrorStream(true).redirectOutput(new File(run,"rust.log")).start();mcpProcess=child;
+                child=builder.redirectErrorStream(true).redirectOutput(new File(run,"rust.log")).start();mcpProcess=child;VinPrivacy.watchLog(new File(run,"rust.log"));
                 client=DemandStartup.accept(this,server,builder,child,()->cancelled);client.setSoTimeout(4000);client.setTcpNoDelay(true);InputStream in=client.getInputStream();out=new PrintWriter(new OutputStreamWriter(client.getOutputStream(),StandardCharsets.US_ASCII),true);
                 if(!UsbBridgeCodec.readLine(in).equals("HELLO "+token))throw new IOException("Session authentication failed");out.println(dtcRead?"READY chipsoft-dtc":fullNative?"READY chipsoft-full-native":keyStatus?"READY chipsoft-key-status":vinCheck?"READY chipsoft-vin":audible?"READY chipsoft-audible":symbolOnly?"READY chipsoft-symbol-only":seeds?"READY chipsoft-seeds":nativeFirmware?"READY chipsoft-native":receiveTest?"READY chipsoft-receive":"READY chipsoft-identity");
                 long until=fullNative?Long.MAX_VALUE:SystemClock.elapsedRealtime()+(nativeFirmware?330000:receiveTest?45000:8000);boolean sent=false;long received=0,transmits=0,diagnosticTransmits=0;
                 while(!cancelled && SystemClock.elapsedRealtime()<until){
                     String cmd=UsbBridgeCodec.readLine(in);if(cmd.equals("QUIT")){quit=true;nativeStop.quitReceived();break;}
+                    if(cmd.equals("ABORT")){abort=true;clean=false;nativeStop.quitReceived();log("NATIVE_ABORT protocol_cleanup_failed=true");break;}
                     if(cmd.startsWith("TX ")){
                         boolean stopping=nativeStop.pending();
                         if(stopping&&!nativeStop.cleanupAllowed(cmd.substring(3),SystemClock.elapsedRealtime())){
@@ -429,21 +432,22 @@ public final class ChipsoftUsbActivity extends Activity {
                     }else throw new IOException("Identity-only command gate rejected request");
                     if(out.checkError())throw new IOException("Controller disconnected");
                 }
-                if(!quit)throw new IOException("Session cancelled or expired");
+                if(!quit && !abort)throw new IOException("Session cancelled or expired");
             }
-        }catch(Exception e){if(cancelled||nativeStop.pending())progress.finish(ConnectionAttempt.Outcome.CANCELLED,ConnectionAttempt.Reason.USER_STOP);else {progress.failure(e);showConnectionReport();}if(!cancelled)SupportReports.recordError(this,e,false,run);log("ERROR "+e.getMessage());}
+        }catch(Exception e){if(cancelled||nativeStop.pending())progress.finish(ConnectionAttempt.Outcome.CANCELLED,ConnectionAttempt.Reason.USER_STOP);else {progress.failure(e);showConnectionReport();}if(!cancelled && !nativeStop.pending())SupportReports.recordError(this,e,false,run);log("ERROR "+e.getMessage());}
         finally{
             if(conn!=null){
                 boolean usbClean=true;
                 if(read!=null && queued){try{if(!read.cancel())usbClean=false;UsbRequest done=conn.requestWait(300);if(done!=read)usbClean=false;}catch(Exception e){usbClean=false;}}
-                if(receiveTest && !quit && tx!=null && child!=null){clean=false;for(String hex:new String[]{"050004000000880008800000","050004000000050005000000","2000000000000000"})try{byte[] b=UsbBridgeCodec.unhex(hex);conn.bulkTransfer(tx,b,b.length,200);}catch(Exception ignored){}log("Emergency channel close sent; replies unverified");}
+                if((receiveTest || abort) && !quit && tx!=null && child!=null){clean=false;for(String hex:new String[]{"050004000000880008800000","050004000000050005000000","2000000000000000"})try{byte[] b=UsbBridgeCodec.unhex(hex);conn.bulkTransfer(tx,b,b.length,200);}catch(Exception ignored){}log("Emergency channel close sent; replies unverified");}
                 if(dataClaim)usbClean&=conn.releaseInterface(data);if(ctlClaim)usbClean&=conn.releaseInterface(ctl);conn.close();if(read!=null)read.close();usbRelease=usbClean?"succeeded":"failed";clean&=usbClean;
             }
             if(out!=null && quit)out.println(clean?"CLOSED":"ERROR cleanup");
+            else if(out!=null && abort)out.println("ERROR cleanup");
             NativeProcessExit.Result ended=NativeProcessExit.await(child,2000);
             childExit=ended.exitCode;forcedTermination=ended.forced;
             if(childExit!=null)log("RUST_EXIT "+childExit);
-            if(forcedTermination||childExit!=null&&childExit!=0){clean=false;if(!cancelled&&!nativeStop.pending())progress.finish(ConnectionAttempt.Outcome.FAILED,forcedTermination?ConnectionAttempt.Reason.TIMEOUT:ConnectionAttempt.Reason.PROTOCOL_OR_PROCESS_ERROR);}
+            if(forcedTermination||childExit!=null&&childExit!=0){clean=false;if(!cancelled&&!securityHandoff&&!nativeStop.pending())progress.finish(ConnectionAttempt.Outcome.FAILED,forcedTermination?ConnectionAttempt.Reason.TIMEOUT:ConnectionAttempt.Reason.PROTOCOL_OR_PROCESS_ERROR);}
             if(nativeFirmware)protocolCleanup=NativeCleanupEvidence.protocol(run);
             if(nativeFirmware&&!"succeeded".equals(protocolCleanup))clean=false;
             try{File result=new File(run,"result.json");if(quit && clean && result.length()>0){String report=new String(java.nio.file.Files.readAllBytes(result.toPath()),StandardCharsets.UTF_8);log(report);if(dtcRead && !cancelled)saveEngineCodes(report,identity,run);if(vinCheck){identified=VehicleSession.fromProbe(new org.json.JSONObject(report));}}}catch(Exception e){if(dtcRead)clean=false;log("Result read failed: "+e.getMessage());}
@@ -467,18 +471,21 @@ public final class ChipsoftUsbActivity extends Activity {
                 try{synchronized(identityLock){if(!cancelled&&generation==vehicleGeneration){VehicleSession.save(new File(run,VehicleSession.FILE),identified);VehicleSession.save(new File(getFilesDir(),"last-vehicle.json"),identified);}}}
                 catch(Exception e){log("Could not save vehicle identity");identified=null;}
             }
+            boolean cleanRejection=compatibilityNotice!=null&&!cancelled&&!unexpectedDisconnect
+                &&sessionCleanupConfirmed&&Integer.valueOf(2).equals(childExit)&&blocked==null;
             if(nativeFirmware&&!vinCheck&&health!=null){
-                if(unexpectedDisconnect||forcedTermination||!sessionCleanupConfirmed||childExit!=null&&childExit!=0&&blocked==null){String explanation=TransportFailure.from(run);health.endedFailure(run,unexpectedDisconnect?"Chipsoft USB disconnected. Changes not verified; check saved session.":explanation==null?"The native process or adapter cleanup did not finish successfully. Changes not verified; check saved session.":explanation,unexpectedDisconnect?"Chipsoft disconnected":"Session ended with a problem");}
+                if(cleanRejection)health.endedCompatibility(compatibilityNotice);
+                else if(securityHandoff&&!unexpectedDisconnect&&!forcedTermination&&sessionCleanupConfirmed)health.expectedStop();
+                else if(unexpectedDisconnect||forcedTermination||!sessionCleanupConfirmed||childExit!=null&&childExit!=0&&blocked==null){String explanation=TransportFailure.from(run);boolean cleanupOnly=!unexpectedDisconnect&&(abort||!sessionCleanupConfirmed||Integer.valueOf(5).equals(childExit));health.endedFailure(run,cleanupOnly?"adapter_cleanup_failure":"vehicle_network_failure",unexpectedDisconnect?"Chipsoft USB disconnected. Changes not verified; check saved session.":explanation==null?"The native process or adapter cleanup did not finish successfully. Changes not verified; check saved session.":explanation,unexpectedDisconnect?"Chipsoft disconnected":cleanupOnly?"Adapter cleanup incomplete":"Session ended with a problem");}
                 else if(blocked!=null)health.expectedStop();
-                else if(compatibilityNotice!=null&&!cancelled)health.endedCompatibility(compatibilityNotice);
                 else health.expectedStop();
             }
             running.set(false);
-            final String endedMessage=blocked!=null?blocked.status():unexpectedDisconnect?"Chipsoft disconnected · Changes not verified; check saved session":NativeSessionEnd.message("Chipsoft",childExit,forcedTermination,cancelled||nativeStop.pending(),usbRelease,protocolCleanup);
+            final String endedMessage=cleanRejection?compatibilityNotice.title:blocked!=null?blocked.status():unexpectedDisconnect?"Chipsoft disconnected · Changes not verified; check saved session":(securityHandoff&&!unexpectedDisconnect&&!forcedTermination&&sessionCleanupConfirmed?"Chipsoft firmware closed for Security Access processing"+NativeSessionEnd.cleanupSuffix(usbRelease,protocolCleanup):NativeSessionEnd.message("Chipsoft",childExit,forcedTermination,cancelled||nativeStop.pending(),usbRelease,protocolCleanup));
             if(lcdPump!=null)lcdPump.clearDirectory(run);
             runOnUiThread(()->{if(nativeFirmware&&!vinCheck&&!isDestroyed())finishNativePresentation(run,endedMessage);});
             if(blocked!=null)runOnUiThread(()->{if(!isDestroyed()&&!isFinishing()&&generation==vehicleGeneration)FullSessionPrompt.offer(this,blocked,this::restartInFullSession);});
-            runOnUiThread(()->{if(!isDestroyed()&&!isFinishing()&&generation==vehicleGeneration){if(compatibilityNotice!=null&&!cancelled){adapterSummary.setText(compatibilityNotice.title+" · details in Console");if(foreground&&!running.get()&&(!nativeFirmware||vinCheck))AdapterCompatibilityNotice.show(this,compatibilityNotice);}else if(adapterVersion!=null)adapterSummary.setText("Chipsoft Pro firmware: "+adapterVersion+" · last detected");}});
+            runOnUiThread(()->{if(!isDestroyed()&&!isFinishing()&&generation==vehicleGeneration){if(compatibilityNotice!=null&&!cancelled&&(!nativeFirmware||vinCheck||cleanRejection)){adapterSummary.setText(compatibilityNotice.title+" · details in Console");if(foreground&&!running.get()&&(!nativeFirmware||vinCheck))AdapterCompatibilityNotice.show(this,compatibilityNotice);}else if(adapterVersion!=null)adapterSummary.setText("Chipsoft Pro firmware: "+adapterVersion+" · last detected");}});
             if(dtcRead && (!quit || !clean) && !cancelled)runOnUiThread(()->{if(engineCodes!=null)engineCodes.setText("Engine-code read failed or report incomplete. No confirmed code list. Retry or use Report connection problem.");});
             if(dtcRead && quit && clean && !cancelled && generation==vehicleGeneration)runOnUiThread(()->{if(!cancelled && generation==vehicleGeneration && !isDestroyed() && continueDiagnostics!=null)continueDiagnostics.setEnabled(true);});
             final VehicleIdentity ready=identified;
@@ -528,7 +535,7 @@ public final class ChipsoftUsbActivity extends Activity {
     }
     void showVehicle(boolean disconnected){
         if(vinSummary==null || vehicle==null)return;
-        vinSummary.setText((disconnected?"Last vehicle VIN: ":"VIN: ")+vehicle.vin+"\n"+vehicle.description()
+        VinPrivacy.text(vinSummary,(disconnected?"Last vehicle VIN: ":"VIN: ")+vehicle.vin+"\n"+vehicle.description()
             +("available".equals(vehicle.lookupStatus)?"":"pending".equals(vehicle.lookupStatus)?"\nOnline details loading · diagnostics can continue":"not_requested".equals(vehicle.lookupStatus)?"\nOnline details off · VIN saved":"\nOnline details unavailable · VIN saved"));
     }
     void enrichVehicle(VehicleIdentity fresh,File vinRun,long generation){
@@ -554,12 +561,13 @@ public final class ChipsoftUsbActivity extends Activity {
             connectionFailure(ConnectionAttempt.Reason.DISCONNECTED);stop();status.setText("Adapter changed · reconnect to identify vehicle");return;
         }
         if(!running.compareAndSet(false,true))return;
-        mcpProcess=null;nativeDirectory=null;nativeStop.reset();sessionCleanupConfirmed=false;
+        mcpProcess=null;nativeDirectory=null;nativeStop.reset();sessionCleanupConfirmed=false;securityHandoff=false;
         new Thread(()->probe(attached,false,identity,generation),"chipsoft-firmware").start();
     }
     void stopForSecurityHandoff(){
         // Existing, clean saved-data processing must not revoke its identified continuation.
         if(!running.get()&&!pending)return;
+        securityHandoff=true;
         stop();
     }
     void nativeKey(String code){

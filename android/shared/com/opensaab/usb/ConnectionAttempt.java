@@ -71,6 +71,7 @@ public final class ConnectionAttempt {
     private synchronized void save() {
         try {
             JSONObject j=new JSONObject().put("format",1).put("attempt_id",id).put("created_utc",created)
+                .put("version",appVersion).put("apk_abi",architecture)
                 .put("adapter",adapter.name()).put("stage",stage.name()).put("outcome",outcome.name())
                 .put("reason",reason.name()).put("elapsed_ms",elapsed()).put("stages",new JSONArray(stages.toString()));
             if(vendor!=null)j.put("usb_vendor_id",vendor).put("usb_product_id",product);
@@ -122,6 +123,11 @@ public final class ConnectionAttempt {
             .put("created_utc",java.time.Instant.parse(raw.getString("created_utc")).toString())
             .put("attempt_id",UUID.fromString(raw.getString("attempt_id")).toString())
             .put("elapsed_ms",Math.max(0,raw.getLong("elapsed_ms")));
+        // Never infer a historical attempt's build from the current installation.
+        String version=raw.optString("version","");
+        if(version.matches("[0-9]{1,3}(?:\\.[0-9]{1,3}){2}(?:-[A-Za-z0-9.-]{1,64})?"))j.put("version",version);
+        String abi=raw.optString("apk_abi","");
+        if("arm64-v8a".equals(abi)||"armeabi-v7a".equals(abi))j.put("apk_abi",abi);
         for(String key:new String[]{"usb_vendor_id","usb_product_id"})if(raw.has(key)){int n=raw.getInt(key);if(n>=0&&n<=65535)j.put(key,n);}
         JSONArray history=new JSONArray(),input=raw.optJSONArray("stages");
         if(input!=null)for(int i=0;i<Math.min(24,input.length());i++){

@@ -15,6 +15,8 @@ from report_dependencies import ReportDependencies
 from release_metadata import preview_metadata
 from native_payload_baseline import verify_files
 from native_payload_inputs import load_inputs
+import slim_package
+import tech2_dev
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--release', action='store_true')
@@ -23,11 +25,23 @@ parser.add_argument('--release-channel', choices=('developer_preview','qualified
 parser.add_argument('--private-release-signing', action='store_true', help='Sign a private debuggable build with the existing app certificate')
 parser.add_argument('--private-preview', action='store_true', help='Keep a non-debuggable locally signed preview explicitly private; does not publish it')
 parser.add_argument('--native-input-manifest', type=Path, help='Complete hash-pinned native inputs with per-component built/retained provenance')
+parser.add_argument('--tech2-dev-library', type=Path, help='Private serial dev ARM64 JNI library, debug signer only')
+parser.add_argument('--tech2-dev-sha256', help='Exact SHA-256 pin for --tech2-dev-library')
+parser.add_argument('--report-dependencies-manifest', type=Path, help='Serial dev only: reuse a local Gradle dependency export checked against the lock')
 parser.add_argument('--output-dir', type=Path, help='Isolated packaging directory; defaults to the target-specific build directory')
 parser.add_argument('--version-name', default='0.1-dev')
 parser.add_argument('--version-code', type=int, default=1)
 parser.add_argument('--profile', choices=PROFILES, default='arm64')
 args = parser.parse_args()
+try:
+    serial_library = tech2_dev.load_overlay(args)
+except (OSError, ValueError) as error:
+    parser.error(str(error))
+physical_tech2 = serial_library is not None
+serial_dev = physical_tech2 and not args.release
+slim = slim_package.enabled(args.version_name)
+if slim and not serial_dev:
+    parser.error('Slim packaging requires the private ARM64 development overlay')
 modern_identity=bool(re.match(r'^\d+\.\d+\.\d+(?:-|$)',args.version_name)) and tuple(map(int,args.version_name.split('-')[0].split('.'))) >= (0,3,0)
 repo = Path(__file__).resolve().parents[2]
 source_commit = subprocess.check_output(['git','rev-parse','HEAD'],cwd=repo,text=True).strip()
@@ -36,7 +50,15 @@ native_provenance = None
 if args.native_input_manifest:
     if args.profile != 'arm64':parser.error('Explicit native input manifests currently support ARM64 only')
     native_inputs, native_provenance = load_inputs(args.native_input_manifest,args.version_name,source_commit)
+    if physical_tech2:
+        native_provenance = tech2_dev.provenance(native_provenance, args.tech2_dev_sha256)
+        if slim:
+            native_provenance = slim_package.shared_provenance(native_provenance, native_inputs)
 release_identity = preview_metadata(not args.release or args.private_preview, args.release_date, args.version_name, args.release_channel)
+if physical_tech2:
+    release_identity['physical_tech2'] = True
+if slim:
+    release_identity['mx_worker'] = slim_package.MX_WORKER
 if args.profile == 'arm64' and (native_provenance is None or native_provenance['components']['lib/arm64-v8a/libtech2_recovered.so']['kind']=='built'):
     identity = json.loads((Path(__file__).resolve().parents[2] / 'core-recovered/emulator/ui/recovered-core-identity.json').read_text())
     if identity['version'] != args.version_name:
@@ -76,7 +98,7 @@ android_jar = sdk / 'platforms/android-36/android.jar'
 source = repo / 'android/tech2-app'
 support_manifest = source / 'support-files.json'
 support = json.loads(support_manifest.read_text())
-bundle_support = os.environ.get('OPENSAAB_BUNDLE_SUPPORT', '1') == '1'
+bundle_support = os.environ.get('OPENSAAB_BUNDLE_SUPPORT', '0' if serial_dev else '1') == '1'
 support_root = Path(os.environ.get('OPENSAAB_SUPPORT_ROOT', str(repo)))
 for name, spec in (support.items() if bundle_support else []):
     data = (support_root / spec['source']).read_bytes()
@@ -144,7 +166,7 @@ if native_baseline and native_baseline.is_file():
         if path is not None:payloads[f'lib/{profile.abi}/{name}']=path
     verify_files(json.loads(native_baseline.read_text()),payloads)
 else:native_baseline=None
-deps = ReportDependencies(repo, build, env)
+deps = ReportDependencies(repo, build, env, cached_manifest=args.report_dependencies_manifest, offline=serial_dev)
 unsigned = build / 'unsigned.apk'
 ns = 'http://schemas.android.com/apk/res/android'
 ET.register_namespace('android', ns)
@@ -168,12 +190,18 @@ manifest.getroot().find('application').set('{'+ns+'}label', 'OpenSAAB '+args.ver
 manifest.getroot().set('{'+ns+'}versionName', args.version_name)
 manifest.getroot().set('{'+ns+'}versionCode', str(args.version_code))
 manifest.getroot().find('application').set('{'+ns+'}debuggable', 'false' if args.release else 'true')
+if serial_dev:
+    tech2_dev.isolate_manifest(manifest.getroot())
+if slim:
+    slim_package.check_manifest(manifest.getroot())
 staged_manifest = build / 'AndroidManifest.xml'
 manifest.write(staged_manifest, encoding='utf-8', xml_declaration=True)
 deps.package(bt, android_jar, staged_manifest, source / "res", unsigned)
-deps.compile(jdk, android_jar, classes, [source / 'com/opensaab/tech2/MainActivity.java', *sorted((repo / 'android/shared').rglob('*.java')), *sorted((repo / 'android/adapters').rglob('*.java'))])
+deps.compile(jdk, android_jar, classes, tech2_dev.sources(repo, physical_tech2))
 deps.dex(bt, android_jar, classes)
-with zipfile.ZipFile(unsigned, 'a') as z:
+# Append only. aapt2's compiled Android resources retain their original storage.
+zip_options = dict(compression=zipfile.ZIP_DEFLATED, compresslevel=9) if slim else {}
+with zipfile.ZipFile(unsigned, 'a', **zip_options) as z:
     deps.add_runtime_resources(z)
     if args.release:
         if subprocess.check_output(['git','status','--porcelain'],cwd=repo,text=True).strip():
@@ -197,9 +225,11 @@ with zipfile.ZipFile(unsigned, 'a') as z:
     z.write(emulator, f'lib/{profile.abi}/libtech2_emu.so')
     z.write(probe, f'lib/{profile.abi}/libnano_probe.so')
     z.write(chipsoft, f'lib/{profile.abi}/libchipsoft_probe.so')
+    if physical_tech2:
+        z.writestr(tech2_dev.LIBRARY, serial_library)
     if connection_core is not None:z.write(connection_core, 'lib/arm64-v8a/libopensaab_connection.so')
     if recovered_core is not None:z.write(recovered_core, 'lib/arm64-v8a/libtech2_recovered.so')
-    if mx_core is not None:z.write(mx_core, 'lib/arm64-v8a/libtech2_mx.so')
+    if mx_core is not None and not slim:z.write(mx_core, 'lib/arm64-v8a/libtech2_mx.so')
     if mdi_module is not None:
         z.write(mdi_module,'lib/arm64-v8a/libopensaab_mdi_android.so')
         z.write(mdi_bridge,'lib/arm64-v8a/libtech2_mdi.so')
@@ -226,5 +256,13 @@ else:
         run(bt / 'apksigner', 'sign', '--ks', Path.home() / '.android/debug.keystore',
             '--ks-pass', 'pass:android', '--key-pass', 'pass:android', '--out', apk, aligned)
 run(bt / 'apksigner', 'verify', apk)
-run('python3', repo / 'scripts/android/check-apk-firmware.py', apk, '--profile', args.profile, *(['--native-input-manifest',args.native_input_manifest] if native_inputs else []), *(['--native-baseline',native_baseline] if native_baseline else []), *(['--allow-bundled-support'] if bundle_support else []), *(['--connection-core-sha256', hashlib.sha256(connection_core.read_bytes()).hexdigest()] if connection_core else []), *(['--mx-core-sha256', hashlib.sha256(mx_core.read_bytes()).hexdigest()] if mx_core else []), *(['--recovered-core-sha256', hashlib.sha256(recovered_core.read_bytes()).hexdigest()] if recovered_core else []), *(['--mdi-module-sha256', hashlib.sha256(mdi_module.read_bytes()).hexdigest(), '--mdi-bridge-sha256', hashlib.sha256(mdi_bridge.read_bytes()).hexdigest()] if mdi_module else []))
+run('python3', repo / 'scripts/android/check-apk-firmware.py', apk, '--profile', args.profile,
+    *(['--tech2-dev-sha256', args.tech2_dev_sha256] if physical_tech2 else []),
+    *(['--native-input-manifest',args.native_input_manifest] if native_inputs else []),
+    *(['--native-baseline',native_baseline] if native_baseline else []),
+    *(['--allow-bundled-support'] if bundle_support else []),
+    *(['--connection-core-sha256', hashlib.sha256(connection_core.read_bytes()).hexdigest()] if connection_core else []),
+    *(['--mx-core-sha256', hashlib.sha256(mx_core.read_bytes()).hexdigest()] if mx_core else []),
+    *(['--recovered-core-sha256', hashlib.sha256(recovered_core.read_bytes()).hexdigest()] if recovered_core else []),
+    *(['--mdi-module-sha256', hashlib.sha256(mdi_module.read_bytes()).hexdigest(), '--mdi-bridge-sha256', hashlib.sha256(mdi_bridge.read_bytes()).hexdigest()] if mdi_module else []))
 print(apk)

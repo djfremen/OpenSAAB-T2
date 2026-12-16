@@ -25,6 +25,10 @@ public final class MdiUsbStartupTest {
         Host replaced=new Host(){public List<MdiUsbStartup.Device> devices(){return time<6000?Collections.singletonList(FIRST):time<8350?Collections.emptyList():Collections.singletonList(SECOND);}};
         ready=MdiUsbStartup.await(replaced,FIRST);
         check(ready.device.same(SECOND)&&ready.elapsed==16350&&ready.reattachments==1,"Recorded disconnect/new USB address must reset the quiet window");
+        MdiUsbStartup.Result second=MdiUsbStartup.await(new Host(),FIRST,ready);
+        check(second.elapsed==24350&&second.reattachments==1,"Preserve elapsed wait and reattachments");
+        try{MdiUsbStartup.await(new Host(),FIRST,second);throw new AssertionError("Budget restarted");}
+        catch(IOException expected){check(expected.getMessage().contains("did not settle"),expected.getMessage());}
         Host late=new Host(){public List<MdiUsbStartup.Device> devices(){return time<4000?Collections.emptyList():Collections.singletonList(SECOND);}};
         check(MdiUsbStartup.await(late,FIRST).elapsed==12000,"Missing USB at handoff must not count as settled");
         fails(new Host(){public List<MdiUsbStartup.Device> devices(){return Collections.emptyList();}},"did not settle");

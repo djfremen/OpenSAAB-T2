@@ -11,7 +11,8 @@ public final class MdiUsbConfigurationTest {
         boolean stop,wrongReadback,stopAfterRead,reconnectOnRelease;
         Set<Integer> drivers=new HashSet<>(),owned=new HashSet<>();
         List<String> events=new ArrayList<>();
-        public int configuration(){reads++;if(stopAfterRead)stop=true;return wrongReadback&&selects>0?1:active;}
+        int failRead;
+        public int configuration()throws IOException{reads++;if(reads==failRead)throw new IOException("USB read lost");if(stopAfterRead)stop=true;return wrongReadback&&selects>0?1:active;}
         public int select(int next){
             selects++;events.add("select");
             if(selectError!=0)return selectError;
@@ -83,6 +84,26 @@ public final class MdiUsbConfigurationTest {
 
         k=new Kernel();k.drivers.addAll(Arrays.asList(0,1));k.stopAfterClaim=0;t=new MdiUsbConfiguration.Trace();failure(k,t,"Stopped");
         require(k.owned.isEmpty()&&k.selects==1,"Cancellation during detach releases ownership and prevents retry");
+        k=new Kernel();k.failRead=2;t=new MdiUsbConfiguration.Trace();
+        require(MdiUsbConfiguration.selectForStartup(k,t,false,0)&&t.changed&&t.after==-1,
+            "Lost readback after successful switch must wait for a fresh handle");
+        k=new Kernel();t=new MdiUsbConfiguration.Trace();
+        require(MdiUsbConfiguration.selectForStartup(k,t,false,1)&&k.selects==1,
+            "Replacement in configuration 1 must settle again");
+        k=new Kernel();t=new MdiUsbConfiguration.Trace();
+        try{MdiUsbConfiguration.selectForStartup(k,t,false,2);throw new AssertionError("Repeated switch");}
+        catch(IOException expected){require(k.selects==0,"Third switch must be refused");}
+        k=new Kernel();k.active=2;t=new MdiUsbConfiguration.Trace();
+        require(!MdiUsbConfiguration.selectForStartup(k,t,false,2)&&t.after==2&&k.selects==0,
+            "Only a verified configuration can advance");
+        for(int fault=0;fault<3;fault++){
+            k=new Kernel();t=new MdiUsbConfiguration.Trace();
+            if(fault==0)k.failRead=1;
+            if(fault==1)k.selectError=1;
+            if(fault==2)k.wrongReadback=true;
+            try{MdiUsbConfiguration.selectForStartup(k,t,false,0);throw new AssertionError("Unexpected recovery");}
+            catch(IOException expected){require(k.selects==(fault==0?0:1),"Incorrect selection count");}
+        }
         System.out.println("MDI_USB_CONFIGURATION PASS: active reuse, kernel ownership, readback, partial failures and cancellation");
     }
 }

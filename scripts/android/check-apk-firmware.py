@@ -11,11 +11,16 @@ from pathlib import PurePosixPath, Path
 from build_profiles import PROFILES, validate_elf
 from native_payload_baseline import verify_baseline
 from native_payload_inputs import load_inputs, validate_manifest
+import slim_package
+import tech2_dev
 
 KOTLIN_RESOURCES = json.loads((Path(__file__).resolve().parents[2] / 'android/shared/kotlin-runtime-resources.json').read_text())
 SUPPORT = json.loads((Path(__file__).resolve().parents[2] / 'android/tech2-app/support-files.json').read_text())
-def check(path, allow_bundled_support=False, profile_name='arm64', connection_core_sha256=None, mdi_module_sha256=None, mdi_bridge_sha256=None, recovered_core_sha256=None, native_baseline=None, mx_core_sha256=None, native_input_manifest=None):
+def check(path, allow_bundled_support=False, profile_name='arm64', connection_core_sha256=None, mdi_module_sha256=None, mdi_bridge_sha256=None, recovered_core_sha256=None, native_baseline=None, mx_core_sha256=None, native_input_manifest=None, tech2_dev_sha256=None):
     profile = PROFILES[profile_name]
+    serial_dev = tech2_dev_sha256 is not None
+    if serial_dev and (profile_name != 'arm64' or not native_input_manifest):
+        raise ValueError('Physical Tech 2 requires the pinned ARM64 native input manifest')
     native = {f'lib/{profile.abi}/{name}' for name in ('libtech2_emu.so', 'libnano_probe.so', 'libchipsoft_probe.so')}
     connection_core = 'lib/arm64-v8a/libopensaab_connection.so'
     recovered_core = 'lib/arm64-v8a/libtech2_recovered.so'
@@ -38,25 +43,49 @@ def check(path, allow_bundled_support=False, profile_name='arm64', connection_co
         names = apk.namelist()
         if len(names) != len(set(names)):
             raise ValueError('Duplicate APK payload name')
+        tech2_dev.verify_overlay(apk, tech2_dev_sha256)
         provenance_asset='assets/native-components.json'
+        baseline_asset='assets/native-payload-baseline.json'
+        slim = False
+        if provenance_asset in names or baseline_asset in names:
+            actual = {n: hashlib.sha256(apk.read(n)).hexdigest() for n in names
+                      if n.startswith('lib/') and not n.endswith('/')}
         if native_input_manifest is not None and provenance_asset not in names:raise ValueError('Missing complete native input provenance')
         if provenance_asset in names:
             data=apk.read(provenance_asset)
             if len(data)>32768:raise ValueError('Oversized native provenance')
             build=json.loads(apk.read('assets/build.json'))
-            provenance=validate_manifest(json.loads(data),build['version_name'],build['source_commit'])
-            actual={n:hashlib.sha256(apk.read(n)).hexdigest() for n in names if n.startswith('lib/') and not n.endswith('/')}
+            provenance=json.loads(data)
+            slim = slim_package.enabled(build['version_name'])
+            if slim:
+                if not serial_dev or baseline_asset not in names:
+                    raise ValueError('Slim packaging requires the pinned private overlay and baseline')
+                slim_package.check_compiled_manifest(path)
+            elif 'aliases' in provenance:
+                raise ValueError('Unexpected worker alias outside slim packaging')
+            if serial_dev:
+                tech2_dev.verify_package(path, build, profile_name)
+            else:
+                validate_manifest(provenance,build['version_name'],build['source_commit'])
+            if native_input_manifest is not None:
+                files,expected=load_inputs(native_input_manifest,build['version_name'],build['source_commit'])
+                if serial_dev:
+                    expected = tech2_dev.provenance(expected, tech2_dev_sha256)
+                if slim:
+                    expected = slim_package.shared_provenance(expected, files)
+                if provenance!=expected:raise ValueError('Packaged native provenance differs from checked build inputs')
+            if slim:
+                actual = slim_package.logical_digests(apk, actual, mx_core_sha256)
             if set(actual)!=set(provenance['components']) or any(actual[n]!=item['sha256'] for n,item in provenance['components'].items()):
                 raise ValueError('Packaged native components differ from complete provenance')
-            if native_input_manifest is not None:
-                _,expected=load_inputs(native_input_manifest,build['version_name'],build['source_commit'])
-                if provenance!=expected:raise ValueError('Packaged native provenance differs from checked build inputs')
-        baseline_asset='assets/native-payload-baseline.json'
         if native_baseline is not None and baseline_asset not in names:raise ValueError('Missing approved native payload baseline')
         if baseline_asset in names:
             data=apk.read(baseline_asset)
             if len(data)>4096 or (native_baseline is not None and data!=Path(native_baseline).read_bytes()):raise ValueError('Packaged native baseline differs from matching source')
-            verify_baseline(json.loads(data),{n:hashlib.sha256(apk.read(n)).hexdigest() for n in names if n.startswith('lib/') and not n.endswith('/')})
+            # The preserved baseline covers the eight original components. The
+            # dev-only ninth one has its own mandatory exact pin and provenance.
+            verify_baseline(json.loads(data), {n: digest for n, digest in actual.items()
+                if not (serial_dev and n == tech2_dev.LIBRARY)})
         support_names = {'assets/system/' + name for name in SUPPORT}
         required = {'assets/system/manifest.json'} | (support_names if allow_bundled_support else set())
         legal = {'assets/legal/' + Path(n).name: n for n in ('LICENSE','LICENSING.md','THIRD_PARTY_NOTICES.md','licenses/ANDROID_CARGO_NOTICES.txt', 'licenses/ANDROID_BLUETOOTH_CARGO_NOTICES.txt', 'licenses/ANDROIDX_APACHE_2_0.txt', 'licenses/OPENVCX_LGPL_3_0.txt', 'licenses/OPENVCX_GPL_3_0.txt', 'licenses/OPENVCX_SOURCE_ORIGIN.txt')}
@@ -75,6 +104,7 @@ def check(path, allow_bundled_support=False, profile_name='arm64', connection_co
             if info.is_dir():
                 continue
             if name in (baseline_asset,provenance_asset):continue
+            if serial_dev and name == tech2_dev.LIBRARY:continue
             if name in required:
                 if name.endswith('/manifest.json'):
                     continue
@@ -101,6 +131,10 @@ def check(path, allow_bundled_support=False, profile_name='arm64', connection_co
                 if info.file_size > 4096:
                     raise ValueError('Oversized build metadata')
                 receipt = json.loads(apk.read(name))
+                if slim != slim_package.enabled(receipt.get('version_name', '')):
+                    raise ValueError('Slim package is missing its native provenance')
+                if slim and receipt.pop('mx_worker', None) != slim_package.MX_WORKER:
+                    raise ValueError('Missing or incorrect shared MX+ worker selection')
                 if not {'source_repository','source_commit','version_name','version_code','source_license'}.issubset(receipt) or set(receipt)-{'source_repository','source_commit','version_name','version_code','source_license','architecture','source_dirty','private_preview','release_date','release_channel','security_access_mode','session_lifecycle_contract_sha256'} or ('architecture' in receipt and receipt['architecture'] != profile.abi) or receipt['source_repository'] != 'https://github.com/djfremen/OpenSAAB-T2' or not re.fullmatch('[0-9a-f]{40}',receipt['source_commit']) or receipt['source_license'] != 'MPL-2.0 AND LGPL-3.0-only':
                     raise ValueError('Unexpected source metadata')
                 if any(key in receipt and type(receipt[key]) is not bool for key in ('source_dirty','private_preview')) or (receipt.get('source_dirty') is True and receipt.get('private_preview') is not True):
@@ -168,11 +202,14 @@ def check(path, allow_bundled_support=False, profile_name='arm64', connection_co
             raise ValueError('Missing emulator or USB executable')
         if connection_core_sha256 is not None and connection_core not in names:
             raise ValueError('Missing pinned vLinker connection executable')
-        if mx_core_sha256 is not None and mx_core not in names:
+        if mx_core_sha256 is not None and mx_core not in names and not slim:
             raise ValueError('Missing pinned MX+ core executable')
         if recovered_core_sha256 is not None and recovered_core not in names:
             raise ValueError('Missing pinned recovered core executable')
     print('PASS: ' + ('explicit development profile includes three pinned support files; no Saab card' if allow_bundled_support else 'APK contains our emulator/adapter executables and metadata; no OEM firmware or card archive'))
 if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('apk');parser.add_argument('--allow-bundled-support',action='store_true');parser.add_argument('--profile',choices=PROFILES,default='arm64');parser.add_argument('--connection-core-sha256');parser.add_argument('--mdi-module-sha256');parser.add_argument('--mdi-bridge-sha256')
-    parser.add_argument('--mx-core-sha256');parser.add_argument('--recovered-core-sha256');parser.add_argument('--native-baseline');parser.add_argument('--native-input-manifest');args=parser.parse_args();check(args.apk,args.allow_bundled_support,args.profile,args.connection_core_sha256,args.mdi_module_sha256,args.mdi_bridge_sha256, args.recovered_core_sha256,args.native_baseline,args.mx_core_sha256,args.native_input_manifest)
+    parser.add_argument('--mx-core-sha256');parser.add_argument('--recovered-core-sha256');parser.add_argument('--native-baseline');parser.add_argument('--native-input-manifest')
+    parser.add_argument('--tech2-dev-sha256')
+    args=parser.parse_args()
+    check(args.apk,args.allow_bundled_support,args.profile,args.connection_core_sha256,args.mdi_module_sha256,args.mdi_bridge_sha256, args.recovered_core_sha256,args.native_baseline,args.mx_core_sha256,args.native_input_manifest,args.tech2_dev_sha256)

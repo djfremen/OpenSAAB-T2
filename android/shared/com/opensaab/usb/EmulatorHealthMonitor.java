@@ -27,12 +27,25 @@ public final class EmulatorHealthMonitor implements AutoCloseable,Application.Ac
     public synchronized void ended(){ended(null);}
     /** Final process/cleanup evidence overrides an intended Stop, only for this exact last run. */
     public synchronized void endedFailure(File run,String explanation,String title){
+        endedFailure(run,explanation==null?"unexpected_emulator_exit":"vehicle_network_failure",explanation,title);
+    }
+    public synchronized void endedFailure(File run,String reason,String explanation,String title){
         if(closed||run==null||lastDirectory!=run)return;
-        directory=run;ended(explanation,title);
+        directory=run;SessionDiagnostics.record(directory,SessionDiagnostics.Event.UNEXPECTED_EXIT);incident(reason,explanation,title);directory=null;
     }
     public synchronized void ended(String explanation){ended(explanation,explanation==null?null:"Single-wire CAN wake-up failed");}
     public synchronized void ended(String explanation,String title){if(directory==null)return;SessionDiagnostics.record(directory,SessionDiagnostics.Event.UNEXPECTED_EXIT);incident(explanation==null?"unexpected_emulator_exit":"vehicle_network_failure",explanation,title);directory=null;}
-    public synchronized void endedCompatibility(AdapterCompatibilityNotice.Notice notice){if(directory==null)return;SessionDiagnostics.record(directory,SessionDiagnostics.Event.UNEXPECTED_EXIT);incident("unexpected_emulator_exit",notice.message,notice.title,notice);directory=null;}
+    public synchronized void endedCompatibility(AdapterCompatibilityNotice.Notice notice){
+        if(closed||directory==null)return;
+        unsupportedOperation();
+        long epoch=generation;
+        ui.post(()->{
+            synchronized(this){
+                if(closed||!foreground||epoch!=generation||activity.isFinishing()||activity.isDestroyed())return;
+            }
+            dialog=AdapterCompatibilityNotice.show(activity,notice);
+        });
+    }
     private synchronized void tick(){
         if(closed||directory==null||!foreground)return;
         long now=SystemClock.uptimeMillis();
@@ -46,9 +59,6 @@ public final class EmulatorHealthMonitor implements AutoCloseable,Application.Ac
         incident(reason,explanation,null);
     }
     private void incident(String reason,String explanation,String title){
-        incident(reason,explanation,title,null);
-    }
-    private void incident(String reason,String explanation,String title,AdapterCompatibilityNotice.Notice notice){
         if(state.alerted||closed)return;state.alerted=true;
         long now=SystemClock.uptimeMillis(),epoch=generation;
         try{JSONObject event=new JSONObject().put("utc",java.time.Instant.now().toString()).put("reason",reason)
@@ -62,10 +72,14 @@ public final class EmulatorHealthMonitor implements AutoCloseable,Application.Ac
         ui.post(()->{synchronized(this){if(closed||!foreground||epoch!=generation||activity.isFinishing()||activity.isDestroyed())return;}
             activity.getSharedPreferences("health-prompts",0).edit().putLong("health_offered",new File(activity.getFilesDir(),"last-emulator-health.json").lastModified()).apply();
             AlertDialog.Builder builder=new AlertDialog.Builder(activity).setTitle(title!=null?title:explanation!=null?"Vehicle network step failed":reason.equals("unexpected_emulator_exit")?"Emulation stopped unexpectedly":"Emulation may be unresponsive")
-                .setMessage(notice!=null?notice.message+"\n\nYou can review an issue report before choosing to send it. Nothing has been uploaded or updated.":(explanation==null?"":explanation+"\n\n")+"Would you like to send a report to OpenSAAB? A slow operation can also cause this warning. Nothing has been uploaded or restarted.\n\nYou can review the report before sending it. Choosing Send report stops this session first.")
-                .setPositiveButton("Send report to OpenSAAB",(d,w)->{expectedStop();stop.run();activity.startActivity(new Intent(activity,SupportReportActivity.class).putExtra("health_report",true));})
+                .setMessage((explanation==null?"":explanation+"\n\n")+"Would you like to send a report to OpenSAAB? A slow operation can also cause this warning. Nothing has been uploaded or restarted.\n\nYou can review the report before sending it. Choosing Send report stops this session first.")
+                .setPositiveButton("Send report to OpenSAAB",(d,w)->{
+                    // Only stop the session this warning belongs to. A later session (for example the
+                    // restart after Security Access import) must keep running.
+                    boolean same;synchronized(this){same=epoch==generation&&directory!=null;}
+                    if(same){expectedStop();stop.run();}
+                    activity.startActivity(new Intent(activity,SupportReportActivity.class).putExtra("health_report",true));})
                 .setNegativeButton(reason.equals("unexpected_emulator_exit")||explanation!=null?"Close":"Keep waiting",(d,w)->{});
-            if(notice!=null)builder.setNeutralButton(AdapterCompatibilityNotice.buttonLabel(notice),(d,w)->AdapterCompatibilityNotice.openOfficial(activity,notice));
             dialog=builder.show();
         });
     }

@@ -124,6 +124,30 @@ pub fn summary(report: &Value, phase: &str, launched: bool, discovery_ms: Option
         "discovery_elapsed_ms":discovery_ms,"child_exit_code":native["process_exit"].as_i64(),"transport_cleanup_ok":clean});
     if category == "mdi_management_bootstrap_failed" {
         out["management_reason"] = json!(classify_management_reason(management));
+        if let Some(last) = management["operations"].as_array().and_then(|ops| ops.last()) {
+            if let Some(req) = last["request"].as_u64() {
+                out["last_request_opcode"] = json!(req);
+            }
+            if let Some(rep) = last["reply"].as_u64() {
+                out["last_reply_opcode"] = json!(rep);
+            }
+        }
+        if let Some(apps) = management["applications"].as_array() {
+            out["application_count"] = json!(apps.len());
+            if let Some(pdu) = apps.iter().find(|a| a["name"] == "PDU") {
+                if let Some(running) = pdu["running"].as_str() {
+                    if running == "true" || running == "false" {
+                        out["pdu_running"] = json!(running == "true");
+                    }
+                }
+            }
+        }
+    }
+    if let Some(conns) = report["tcp_connections"].as_u64() {
+        out["tcp_connections"] = json!(conns);
+    }
+    if let Some(est) = report["tcp_established"].as_u64() {
+        out["tcp_established"] = json!(est);
     }
     if let Some(ack) = management["acknowledged"].as_bool() {
         out["management_acknowledged"] = json!(ack);

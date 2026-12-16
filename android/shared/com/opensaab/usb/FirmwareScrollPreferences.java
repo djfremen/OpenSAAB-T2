@@ -56,6 +56,7 @@ public final class FirmwareScrollPreferences {
             storage(activity).edit().putBoolean(KEY, checked).apply();
             detail.setText(description(checked));
         });
+        Tech2Companion.preferences(activity, content);
         return SessionSheet.show(activity, "Preferences", content);
     }
     private FirmwareScrollPreferences() {}

@@ -60,6 +60,14 @@ public final class AppUpdatesInstrumentedTest extends Instrumentation {
     public void onStart(){Bundle result=new Bundle();int code=-1;
         try{
             check(AppUpdates.select(new JSONArray(),true).code==-1,"empty release list");
+            for(boolean arm32:new boolean[]{false,true}){
+                String ver="0.3.0-beta.1";
+                String name="OpenSAAB-"+ver+"-android-"+(arm32?"arm32":"arm64")+".apk";
+                JSONObject beta=entry(arm32,ver).put("url","https://github.com/djfremen/OpenSAAB-T2/releases/download/v"+ver+"/"+name);
+                JSONObject legacy=entry(arm32,arm32?"0.1.0-headunit.17":"0.2.30-preview.3");
+                AppUpdates.Selection chosen=AppUpdates.catalog(catalog(beta,legacy),beta.getString("package"),beta.getString("abi"));
+                check(chosen.code==300501&&chosen.url.endsWith("/v"+ver),"Mixed public catalog");
+            }
             JSONObject stable=release("v0.1.0",false),preview=release("v0.2.0-preview.1",true);
             JSONArray list=new JSONArray().put(preview).put(stable);
             check(AppUpdates.select(list,false).tag.equals("v0.1.0"),"stable filter");

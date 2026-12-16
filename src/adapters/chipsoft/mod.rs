@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
+#[path = "../../../core-recovered/emulator/src/adapters/chipsoft/identity.rs"]
+pub(crate) mod identity;
 pub mod backend;
 pub mod channel;
 pub mod probe;

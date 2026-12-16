@@ -104,7 +104,8 @@ pub fn snapshot(dir: &Path) -> Value {
     if let Some(n)=report["pc"].as_u64().filter(|n|*n<=u32::MAX as u64) {out["terminal_pc"]=json!(n);}
     if let Some(n)=binding["cleanup"]["child_exit_code"].as_i64().or_else(||report["exit_code"].as_i64()).filter(|n|i32::try_from(*n).is_ok()) {out["process_exit_code"]=json!(n);}
     let reason=startup["error"].as_str().or_else(||report["reason"].as_str()).unwrap_or("");
-    if reason.contains("Unvalidated Chipsoft firmware version") {out["failure_kind"]=json!("adapter_firmware_not_validated");}
+    if reason.contains("Chipsoft startup failed: invalid or unsupported adapter identity") {out["failure_kind"]=json!("adapter_startup_failed");}
+    else if reason.contains("Unvalidated Chipsoft firmware version") {out["failure_kind"]=json!("adapter_firmware_not_validated");}
     else if let Some(s)=binding["primary_reason"].as_str().filter(|s|["NONE","NO_ADAPTER","MULTIPLE_ADAPTERS","PERMISSION_DENIED","DISCONNECTED","TIMEOUT","IO_ERROR","PROTOCOL_OR_PROCESS_ERROR","VIN_UNAVAILABLE","CLEANUP_FAILED","USER_STOP","SETUP_REQUIRED"].contains(s)) {out["failure_kind"]=json!(s);}
     for key in ["usb_release","protocol_cleanup"] {if let Some(s)=label(&binding["cleanup"][key],&["succeeded","failed","not_attempted"]) {out[key]=json!(s);}}
     if binding["primary_reason"]!="NONE" && binding["primary_reason"]!="USER_STOP" && !binding["primary_reason"].is_null() && out["state"]=="unknown" {out["state"]=json!("session_failed");}

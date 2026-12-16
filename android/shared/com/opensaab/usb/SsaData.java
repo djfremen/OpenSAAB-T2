@@ -49,6 +49,25 @@ public final class SsaData {
         }
         for(int i=0;i<SIZE;i++)if(before[i]!=after[i]&&!allowed[i])throw new IllegalArgumentException("API changed unrelated SSA data");
     }
+    /** Validates an API reply when the operator explicitly submits either [PRE-AUTH] or prior-session [POST-AUTH]. */
+    public static void validateReplyAllowingPostAuth(byte[] before,byte[] after){
+        vin(before);
+        if((before[0]&255)!=0xb1)throw new IllegalArgumentException("Invalid SSA header");
+        if(after.length!=SIZE || (after[0]&255)!=0xb1 || after[1]!=0)throw new IllegalArgumentException("Invalid processed SSA header/size");
+        if(!vin(before).equals(vin(after)))throw new IllegalArgumentException("API changed VIN");
+        for(int p=0x26;p<0x2e;p++)if((after[p]&255)<32 || (after[p]&255)>126)throw new IllegalArgumentException("API security code incomplete");
+        List<Integer> old=records(before),now=records(after);
+        boolean beforeErased=true;for(int p=0x26;p<0x2e;p++)beforeErased&=before[p]==(byte)255;
+        if(beforeErased&&old.isEmpty())throw new IllegalArgumentException("No collected seeds in SSA");
+        if(!old.equals(now))throw new IllegalArgumentException("API changed seed record positions");
+        boolean[] allowed=new boolean[SIZE];Arrays.fill(allowed,0,0x14,true);allowed[0x25]=true;Arrays.fill(allowed,0x26,0x2e,true);
+        for(int p:old){
+            for(int i=p;i<p+6;i++)if(before[i]!=after[i])throw new IllegalArgumentException("API changed a seed or algorithm");
+            if(word(after,p+6)==65535)throw new IllegalArgumentException("API returned an unfilled key");
+            allowed[p+6]=allowed[p+7]=true;
+        }
+        for(int i=0;i<SIZE;i++)if(before[i]!=after[i]&&!allowed[i])throw new IllegalArgumentException("API changed unrelated SSA data");
+    }
     /** Actual collection progress, not a menu item or a generic access-required help page. */
     public static boolean collectingAccess(String text){
         String s=text.replaceAll("\\s+"," ").toLowerCase(Locale.ROOT);
@@ -70,5 +89,15 @@ public final class SsaData {
     public static boolean needsAccess(String text){
         String s=text.replaceAll("\\s+"," ").toLowerCase(Locale.ROOT);
         return s.contains("you need security access from tis2000") && s.contains("disconnect tech 2 from vehicle");
+    }
+    /** Original firmware explicitly confirmed Security Access OK / granted on the live vehicle. */
+    public static boolean accessGranted(String text){
+        if(text==null||text.isEmpty())return false;
+        String s=text.replaceAll("\\s+"," ").toLowerCase(Locale.ROOT);
+        if(needsAccess(s)||collectingAccess(s))return false;
+        if(s.contains("checking security access fail")||s.contains("checking security access not ok")
+                ||s.contains("security access denied")||s.contains("security access failed"))return false;
+        return s.matches(".*\\bchecking security access ok\\b.*")
+            || s.matches(".*\\bsecurity access(?: already)? granted\\b.*");
     }
 }

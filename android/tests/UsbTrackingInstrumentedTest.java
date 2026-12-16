@@ -34,6 +34,36 @@ public final class UsbTrackingInstrumentedTest extends Instrumentation {
         check(second.collect(1000).toString().getBytes("UTF-8").length<=1000,"Report budget exceeded");
         check(second.collect(1)==null,"Insufficient budget not handled");
         try{UsbStartupTracking.safeEvent(row("PRIVATE_USB_SECRET",0));throw new AssertionError("Arbitrary event accepted");}catch(IllegalArgumentException expected){}
+        second.append(row("CONFIG_SELECT",101).put("attempt_id",attempt).put("result_code",16));
+        second.append(row("INITIALIZATION_FAILED",102).put("attempt_id",attempt));
+        for(int i=0;i<90;i++)second.append(row("CONFIG_READ",103+i).put("attempt_id",attempt)
+            .put("device_slot",2).put("usb_vendor_id",1317).put("usb_product_id",42146)
+            .put("configuration_value",2).put("result_code",1).put("permission_granted",true)
+            .put("interface_id",1).put("requested_configuration",2));
+        check(second.file.length()>16384,"Large journal fixture is too small");
+        JSONObject trimmed=second.collect(4000).getJSONArray("tracking_runs").getJSONObject(0);
+        check(trimmed.getString("tracking_id").equals(second.run.getString("tracking_id")),"Current journal skipped");
+        check(trimmed.toString().contains("INITIALIZATION_FAILED")&&trimmed.toString().contains("CONFIG_SELECT"),
+            "Retry burst or budget trimming lost the first failure");
+        check(trimmed.getInt("dropped_events")+trimmed.getJSONArray("usb_events").length()==193,"Incorrect dropped count");
+        JSONObject fallback=second.cached(4000);
+        check(fallback.toString().contains("INITIALIZATION_FAILED"),"Timeout fallback lost first failure");
+        JSONObject full=new JSONObject().put("description",new String(new char[64400]).replace((char)0,'x'));
+        SupportReports.includeTracking(full,fallback);
+        check(full.toString(2).getBytes("UTF-8").length<=65536&&full.toString().contains("INITIALIZATION_FAILED"),
+            "Reviewed report exceeded the limit or lost the failure");
+        JSONObject retained=full.getJSONObject("usb_tracking").getJSONArray("tracking_runs").getJSONObject(0);
+        check(retained.getInt("dropped_events")+retained.getJSONArray("usb_events").length()==193,"Final dropped count");
+        UsbStartupTracking.Journal third=new UsbStartupTracking.Journal(root,"0.3.0-dev.usbtrace.2");
+        third.append(row("PROCESS_START",0));
+        JSONArray upgraded=third.collect(16000).getJSONArray("tracking_runs");
+        check(upgraded.length()==2&&upgraded.getJSONObject(1).toString().contains("INITIALIZATION_FAILED")
+            &&upgraded.getJSONObject(1).getString("version").equals("0.3.0-dev.usbtrace.1"),"Large prior journal lost after upgrade");
+        JSONObject legacy=new JSONObject().put("adapter","MDI").put("stage","PERMISSION").put("outcome","CANCELLED")
+            .put("reason","USER_STOP").put("elapsed_ms",120).put("created_utc","2026-12-10T00:00:00Z").put("attempt_id",attempt);
+        check(!ConnectionAttempt.safe(legacy).has("version"),"Legacy version fabricated");
+        JSONObject identified=ConnectionAttempt.safe(legacy.put("version","0.3.0-dev.usbtrace.1").put("apk_abi","arm64-v8a"));
+        check(identified.has("version")&&identified.has("apk_abi"),"Attempt identity lost");
         File fixture=new File(getTargetContext().getFilesDir(),"usb-tracking-fixture.json");Files.write(fixture.toPath(),cold.toString().getBytes("UTF-8"));
         JSONObject report=SupportReports.collect(getTargetContext(),"Synthetic USB tracking fixture");
         check(report.has("usb_tracking"),"Actual serializer omitted passive pre-session evidence");

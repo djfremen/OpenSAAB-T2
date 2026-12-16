@@ -15,7 +15,7 @@ public final class CrashDetailsInstrumentedTest extends Instrumentation {
     attempt.bind(run,"read_only","original_menus");
     attempt.finish(ConnectionAttempt.Outcome.FAILED,ConnectionAttempt.Reason.PROTOCOL_OR_PROCESS_ERROR);
     attempt.cleanup(3,false,"succeeded","unknown");
-    String reason="CANdi initialization failed: Unvalidated Chipsoft firmware version";
+    String reason="CANdi initialization failed: Chipsoft startup failed: invalid or unsupported adapter identity";
     FirmwareStore.writeJson(new File(run,"adapter-diagnostics.json"),new JSONObject()
       .put("schema",1).put("family","chipsoft").put("model","Chipsoft J2534 Mid")
       .put("firmware_version","1.5.2").put("hardware_version","00000003")
@@ -30,7 +30,7 @@ public final class CrashDetailsInstrumentedTest extends Instrumentation {
     check(text.contains("Chipsoft J2534 Mid")&&text.contains("Firmware: 1.5.2"),"rejected identity lost");
     check(text.contains("hardware 00000003")&&text.contains("driver unavailable"),"version evidence wrong");
     check(text.contains("state initialization_failed")&&text.contains("USB succeeded"),"failure and USB cleanup conflated");
-    check(text.contains("adapter_firmware_not_validated")&&!text.contains("PRIVATE_SERIAL"),"failure category/privacy wrong");
+    check(text.contains("adapter_startup_failed")&&!text.contains("PRIVATE_SERIAL"),"failure category/privacy wrong");
     JSONObject snapshot=FirmwareStore.json(new File(run,"crash-diagnostics.json"));
     JSONObject crash=FirmwareStore.json(new File(run,"crash.json")),report=FirmwareStore.json(new File(run,"report.json"));
     check(crash.getString("reason").equals(reason)&&report.getString("reason").equals(reason),"first failure overwritten");
@@ -43,12 +43,14 @@ public final class CrashDetailsInstrumentedTest extends Instrumentation {
     FirmwareStore.writeJson(new File(run,"adapter-diagnostics.json"),adapter);
     String older=ConnectionAttempt.failureSummary(getTargetContext(),run);
     AdapterCompatibilityNotice.Notice oldPro=AdapterCompatibilityNotice.read(run);
-    check(oldPro!=null&&oldPro.code.equals("older_pro_firmware")&&oldPro.url.equals(AdapterCompatibilityNotice.PRO),"older Pro update guidance missing");
-    check(older.contains("firmware 1.5.1")&&older.contains("Pro firmware 1.5.2")&&older.contains(AdapterCompatibilityNotice.PRO),"Console guidance incomplete");
+    check(oldPro!=null&&oldPro.code.equals("identity_not_validated")&&oldPro.url.equals(AdapterCompatibilityNotice.INFO)&&oldPro.message.contains("clone"),"Pro identification guidance missing");
+    check(older.contains("firmware 1.5.1")&&older.contains("Pro firmware 1.5.2")&&older.contains(AdapterCompatibilityNotice.INFO)&&!older.contains(AdapterCompatibilityNotice.PRO),"Console guidance incomplete");
     adapter.put("firmware_version","1.5.2");FirmwareStore.writeJson(new File(run,"adapter-diagnostics.json"),adapter);
     ConnectionAttempt.failureSummary(getTargetContext(),run);
     check(AdapterCompatibilityNotice.read(run).code.equals("identity_not_validated"),"same-version rejection called outdated");
     android.app.Activity activity=startActivitySync(new android.content.Intent().setClassName(getTargetContext().getPackageName(),"com.opensaab.tech2.MainActivity").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+    File healthFile=new File(getTargetContext().getFilesDir(),"last-emulator-health.json");
+    long previousHealth=healthFile.lastModified();
     final EmulatorHealthMonitor[] monitor=new EmulatorHealthMonitor[1];final boolean[] stopCalled={false};
     runOnMainSync(()->{monitor[0]=new EmulatorHealthMonitor(activity,()->stopCalled[0]=true);monitor[0].begin(run);monitor[0].endedCompatibility(oldPro);});waitForIdleSync();
     java.lang.reflect.Field dialogField=EmulatorHealthMonitor.class.getDeclaredField("dialog");dialogField.setAccessible(true);
@@ -56,10 +58,10 @@ public final class CrashDetailsInstrumentedTest extends Instrumentation {
     check(dialog!=null&&dialog.isShowing(),"compatibility message not displayed");
     android.widget.TextView message=dialog.findViewById(android.R.id.message);
     check(message.getText().toString().contains("firmware 1.5.1")&&message.getText().toString().contains("firmware 1.5.2"),"dialog lost detected/tested versions");
-    check(dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).getText().toString().equals("Pro driver/firmware"),"official link action missing");
+    check(dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).getText().toString().equals("Official Chipsoft info"),"official link action missing");
     check(!stopCalled[0],"notice automatically restarted/stopped a session");
-    JSONObject event=FirmwareStore.json(new File(getTargetContext().getFilesDir(),"last-emulator-health.json"));
-    check(event.getString("reason").equals("unexpected_emulator_exit"),"compatibility failure relabelled vehicle-network failure");
+    check(healthFile.lastModified()==previousHealth,"clean compatibility rejection recorded as health failure");
+    check(SessionDiagnostics.read(run).toString().contains("UNSUPPORTED_OPERATION"),"missing compatibility outcome");
     android.graphics.Bitmap screen=getUiAutomation().takeScreenshot();
     if(screen!=null){try(java.io.FileOutputStream image=new java.io.FileOutputStream(new File(getTargetContext().getFilesDir(),"chipsoft-compatibility-test.png"))){screen.compress(android.graphics.Bitmap.CompressFormat.PNG,100,image);}screen.recycle();}
     runOnMainSync(()->{monitor[0].close();activity.finish();});

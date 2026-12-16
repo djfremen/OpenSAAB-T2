@@ -26,21 +26,25 @@ public final class AdapterCompatibilityNotice {
             String code=j.getString("code"),title=j.getString("title"),message=j.getString("message"),url=j.getString("url");
             if(!Arrays.asList("older_pro_firmware","model_not_validated","identity_not_validated","firmware_not_validated","identity_unknown").contains(code))return null;
             if(title.isEmpty()||title.length()>80||message.isEmpty()||message.length()>1800||!Arrays.asList(INFO,PRO).contains(url))return null;
+            // Historical formatter output may point straight to a firmware package.
+            if(PRO.equals(url)){
+                message="This adapter has not been validated for a full session. Leave clone firmware unchanged and review the issue report.";
+                url=INFO;
+            }
             return new Notice(code,title,message,url);
         } catch(Exception ignored){return null;}
     }
     public static void openOfficial(Activity activity,Notice notice) {
         // Only fixed vendor URLs, and only following the user's explicit button tap.
-        if(!Arrays.asList(INFO,PRO).contains(notice.url))return;
+        if(!INFO.equals(notice.url))return;
         try{activity.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(notice.url)));}
         catch(android.content.ActivityNotFoundException e){Toast.makeText(activity,"No browser available. The official link is saved in Console.",Toast.LENGTH_LONG).show();}
     }
     public static AlertDialog show(Activity activity,Notice notice) {
         return new AlertDialog.Builder(activity).setTitle(notice.title).setMessage(notice.message)
-            .setNeutralButton(buttonLabel(notice),(d,w)->openOfficial(activity,notice))
+            .setNeutralButton("Official Chipsoft info",(d,w)->openOfficial(activity,notice))
             .setPositiveButton("Review issue report",(d,w)->activity.startActivity(new Intent(activity,SupportReportActivity.class)))
             .setNegativeButton("Close",(d,w)->{}).show();
     }
-    public static String buttonLabel(Notice notice){return notice.url.equals(PRO)?"Pro driver/firmware":"Official Chipsoft info";}
     private AdapterCompatibilityNotice(){}
 }

@@ -20,11 +20,19 @@ final class MdiUsbStartup {
         Result(Device device,int reattachments,long elapsed){this.device=device;this.reattachments=reattachments;this.elapsed=elapsed;}
     }
     static Result await(Port port,Device original)throws IOException,InterruptedException {
-        long start=port.now(),quiet=start;Device last=null;boolean missing=false;int changes=0;
+        return await(port,original,null);
+    }
+    static Result await(Port port,Device original,Result previous)throws IOException,InterruptedException {
+        // Permission dialogs have their own timeout. Reopening must never reset the settling budget.
+        long quiet=port.now();
+        long start=quiet-(previous==null?0:previous.elapsed);
+        Device last=null;
+        boolean missing=false;
+        int changes=previous==null?0:previous.reattachments;
         while(true){
             if(port.stopped())throw new IOException("Stopped while MDI USB was settling");
             long now=port.now();
-            if(now-start>=DEADLINE_MS)throw new IOException("MDI USB did not settle before startup; no protocol session was started");
+            if(now-start>=DEADLINE_MS)throw new java.net.SocketTimeoutException("MDI USB did not settle before startup; no protocol session was started");
             List<Device> candidates=port.devices();
             if(candidates.size()>1)throw new IOException("Multiple MDI candidates during USB startup; select one adapter");
             Device current=candidates.isEmpty()?null:candidates.get(0);

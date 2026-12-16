@@ -2,12 +2,59 @@
 """Reject incomplete, mislabeled or substituted native/dependency build inputs."""
 import hashlib
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 from native_payload_inputs import NATIVE_NAMES, load_inputs
 from report_dependencies import verify_artifacts
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/release'))
+from cohort import android_version_code, identity, load, validate_sources
+
+
+class AndroidIdentityTest(unittest.TestCase):
+    def test_beta_requires_consistent_application_and_engine_versions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            version = '0.3.0-beta.1'
+            contract = b'{}'
+            (root / 'releases').mkdir()
+            (root / 'ui').mkdir()
+            (root / 'ui/interface-contract.json').write_bytes(contract)
+            (root / 'releases/cohort.json').write_text(json.dumps({
+                'schema': 1, 'version': version,
+                'contracts': {'emulator/ui/interface-contract.json': hashlib.sha256(contract).hexdigest()}}))
+            android = root / 'android/tech2-app'
+            android.mkdir(parents=True)
+            (android / 'interface-contract.json').write_bytes(contract)
+            spec = android / 'preview-build.json'
+            spec.write_text(json.dumps({'application_version': version, 'version_code': 300501}))
+            for path in ('Cargo.toml', 'core-recovered/emulator/Cargo.toml',
+                         'core-mdi/mdi-firmware-engine/OpenSAAB-T2/Cargo.toml', 'android/adapters/mdi/native/Cargo.toml'):
+                manifest = root / path
+                manifest.parent.mkdir(parents=True, exist_ok=True)
+                manifest.write_text(f'[package]\nversion = "{version}"\n')
+            value = load(root)
+            self.assertEqual(validate_sources(root, value, 'android-arm64'), [])
+            spec.write_text(json.dumps({'application_version': version, 'version_code': 300001}))
+            (root / 'Cargo.toml').write_text('[package]\nversion = "0.2.30-preview.3"\n')
+            self.assertCountEqual(validate_sources(root, value, 'android-arm64'),
+                                  ['Android versionCode differs', 'Cargo.toml: version differs'])
+    def test_coordinated_beta_and_historical_preview(self):
+        for version, code in [('0.2.30-preview.3', 230003), ('0.3.0-beta.1', 300501),
+                              ('0.3.0-beta.2', 300502), ('0.3.0', 300999)]:
+            self.assertEqual(android_version_code(version), code)
+        for version in ['0.3.0-dev.usbtrace.1', '0.3.0-preview.1', '0.2.30-beta.1', '0.3.0-beta.0']:
+            with self.assertRaises(ValueError):
+                android_version_code(version)
+        for target, abi in [('android-arm64', 'arm64-v8a'), ('android-arm32', 'armeabi-v7a')]:
+            value = {'version': '0.3.0-beta.1', 'targets': {target: {'platform': 'android', 'architecture': abi}}}
+            item = identity(value, target)
+            self.assertEqual(item['artifact_stem'], 'OpenSAAB-0.3.0-beta.1-' + target)
+            self.assertEqual(item['architecture'], abi)
 
 
 class NativeInputsTest(unittest.TestCase):

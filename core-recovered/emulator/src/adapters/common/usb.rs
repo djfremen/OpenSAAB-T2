@@ -36,7 +36,11 @@ impl SocketUsb {
 }
 impl UsbTransport for SocketUsb {
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
-        if self.command(&format!("TX {}", hex(bytes)))? != "TXOK" {
+        let reply = self.command(&format!("TX {}", hex(bytes)))?;
+        if reply == "ERROR stopped" {
+            return Err("HOST_STOPPED".into());
+        }
+        if reply != "TXOK" {
             return Err("USB write not accepted in full".into());
         }
         Ok(())

@@ -50,7 +50,7 @@ public final class SecurityAccessView extends LinearLayout implements AutoClosea
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final AtomicBoolean polling=new AtomicBoolean();
     private volatile boolean busy,closed;
-    private volatile HttpURLConnection connection;
+    private volatile SecurityHttpTransport activeTransport;
     private File observed;
     private boolean transferSeen,imported,navigationWaitingLogged;
     private String failure;
@@ -117,6 +117,17 @@ public final class SecurityAccessView extends LinearLayout implements AutoClosea
             final boolean cardMatches=current!=null&&current.ssaMatches(working.bytes);
             final String screen=text;
             final SsaState currentState=working.state;
+            if(running.getAsBoolean()&&firmwareRunning.getAsBoolean()&&run!=null&&current!=null&&current.imported()&&cardMatches
+                    &&!collection&&!manualCollection&&currentState==SsaState.POST_AUTH
+                    &&!current.granted()&&SsaData.accessGranted(screen)){
+                java.time.Instant grantedAt=java.time.Instant.now();
+                try{
+                    current.granted(run,grantedAt);
+                    current.save(receiptFile());
+                    markEvidenceGranted(current,run,grantedAt);
+                    android.util.Log.i("OpenSaabSecurity","Live vehicle security access granted observed in firmware");
+                }catch(Exception ignored){}
+            }
             activity.runOnUiThread(()->{
                 polling.set(false);if(closed||busy||session.get()!=run||generation!=refreshGeneration)return;
                 if(observed!=run){if(manualCollection)collection=false;observed=run;manualCollection=false;transferSeen=false;imported=false;failure=null;
@@ -137,8 +148,9 @@ public final class SecurityAccessView extends LinearLayout implements AutoClosea
                 receipt=current;receiptCardMatches=cardMatches;detailsAction=false;
                 cardState=currentState;selectedSsa=working.bytes;
                 String age=receipt==null?"Age unknown":receipt.freshness(cardMatches,java.time.Instant.now());
-                stateLabel.setText("Security status  "+cardState.label+(cardState==SsaState.POST_AUTH?" · "+age:""));
-                stateLabel.setTextColor(cardState==SsaState.POST_AUTH&&"Stale".equals(age)?0xffffd77c:cardState.color);
+                boolean accessGranted=cardState==SsaState.POST_AUTH&&receipt!=null&&receipt.granted()&&cardMatches;
+                stateLabel.setText("Security status  "+cardState.label+(accessGranted?" · Access granted":cardState==SsaState.POST_AUTH?" · "+age:""));
+                stateLabel.setTextColor(accessGranted?0xff7ee0a8:cardState==SsaState.POST_AUTH&&"Stale".equals(age)?0xffffd77c:cardState.color);
                 boolean prompt=SsaData.needsAccess(screen,run);
                 if(!collection&&run!=null&&running.getAsBoolean()&&(SsaData.collectingAccess(screen)||prompt)){
                     collectInCurrentSession();android.util.Log.i("OpenSaabSecurity","Manual security collection detected in current firmware session");
@@ -298,6 +310,12 @@ public final class SecurityAccessView extends LinearLayout implements AutoClosea
         String updatedHash=SsaCardImport.apply(card,before,after,originalHash,evidence,
             ()->!closed&&!running.getAsBoolean()&&session.get()==run);
         importedBeforeHash=originalHash;importedAfterHash=updatedHash;
+        File resultFile=new File(evidence,"result.json");
+        try{
+            Path base=activity.getFilesDir().toPath().toRealPath();
+            Path rel=base.relativize(resultFile.getParentFile().toPath().toRealPath()).resolve("result.json");
+            attempt.evidenceResult(rel.toString());
+        }catch(Exception ignored){}
         attempt.imported(after,java.time.Instant.now());attempt.save(receiptFile());
         JSONObject report=new JSONObject().put("started_utc",attempt.data.getProperty("started_utc"))
             .put("server_reply_validated_utc",attempt.data.getProperty("processed_utc"))
@@ -308,27 +326,32 @@ public final class SecurityAccessView extends LinearLayout implements AutoClosea
             .put("fallback_allowed",allowFallback).put("fallback_reason",result.fallbackReason).put("bytes",SsaData.SIZE)
             .put("source_session",run.getName()).put("original_card_sha256",originalHash).put("working_card_sha256",updatedHash)
             .put("ssa_input_sha256",sha(input)).put("ssa_output_sha256",sha(after)).put("vehicle_access_verified",false);
-        Files.write(new File(evidence,"result.json").toPath(),report.toString(2).getBytes(StandardCharsets.UTF_8));
+        Files.write(resultFile.toPath(),report.toString(2).getBytes(StandardCharsets.UTF_8));
+    }
+    private void markEvidenceGranted(SecurityAccessStatus status,File run,java.time.Instant grantedAt){
+        String rel=status.data.getProperty("evidence_result","");
+        if(rel.isEmpty()||rel.contains("..")||rel.startsWith("/"))return;
+        try{
+            File base=activity.getFilesDir().getCanonicalFile();
+            File target=new File(base,rel).getCanonicalFile();
+            if(!target.getPath().startsWith(base.getPath()+File.separator)||!target.isFile()||target.length()>32768)return;
+            JSONObject report=new JSONObject(new String(Files.readAllBytes(target.toPath()),StandardCharsets.UTF_8));
+            report.put("vehicle_access_granted_utc",grantedAt.toString());
+            report.put("vehicle_access_verified",true);
+            report.put("vehicle_access_session",SecurityAccessStatus.sessionId(run));
+            report.put("status","vehicle_access_granted");
+            File tmp=new File(target.getParentFile(),target.getName()+".tmp");
+            try(FileOutputStream out=new FileOutputStream(tmp)){
+                out.write(report.toString(2).getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
+            }
+            Files.move(tmp.toPath(),target.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+        }catch(Exception ignored){}
     }
     private SecurityApiClient.Response postSecurityData(String endpoint,byte[] payload)throws IOException{
-        String bearer=SecurityAuthorization.bearer(activity);
-        boolean fallback=SecurityApiClient.FALLBACK.equals(endpoint);
-        activity.runOnUiThread(()->{if(!closed)message.setText(fallback
-            ?"OpenSAAB is unavailable. Contacting Bojer using the fallback you allowed…"
-            :"Contacting the OpenSAAB security-access API… Keep your internet connection active.");});
-        if(closed)throw new IOException("Security processing cancelled");
-        HttpURLConnection http=(HttpURLConnection)new URL(endpoint).openConnection();connection=http;
-        try{
-            if(closed)throw new IOException("Security processing cancelled");
-            http.setConnectTimeout(15000);http.setReadTimeout(30000);http.setInstanceFollowRedirects(false);
-            if(!fallback){http.setRequestProperty("Authorization","Bearer "+bearer);http.setRequestProperty("X-OpenSAAB-Consent","security-storage-24h-v1");}
-            http.setRequestMethod("POST");http.setRequestProperty("Content-Type","application/json");http.setDoOutput(true);http.setFixedLengthStreamingMode(payload.length);
-            try(OutputStream out=http.getOutputStream()){out.write(payload);}
-            int status=http.getResponseCode();
-            if(!fallback&&status==401){SecurityAuthorization.forget(activity);throw new IOException("The security service rejected this request. Update OpenSAAB or report the problem.");}
-            if(status!=200)return new SecurityApiClient.Response(status,new byte[0]);
-            try(InputStream in=http.getInputStream()){return new SecurityApiClient.Response(status,bounded(in,1024*1024));}
-        }finally{http.disconnect();connection=null;}
+        SecurityHttpTransport transport=new SecurityHttpTransport(activity,()->closed,text->activity.runOnUiThread(()->{if(!closed)message.setText(text);}));
+        activeTransport=transport;
+        try{return transport.post(endpoint,payload);}finally{activeTransport=null;}
     }
     private static byte[] readBounded(File file,int maximum)throws IOException{
         try(InputStream in=new FileInputStream(file)){return bounded(in,maximum);}
@@ -340,5 +363,5 @@ public final class SecurityAccessView extends LinearLayout implements AutoClosea
     private static String sha(byte[] bytes)throws Exception{
         StringBuilder s=new StringBuilder();for(byte b:MessageDigest.getInstance("SHA-256").digest(bytes))s.append(String.format(Locale.ROOT,"%02x",b&255));return s.toString();
     }
-    @Override public void close(){closed=true;if(processingLifecycle!=null)processingLifecycle.failed();HttpURLConnection active=connection;if(active!=null)active.disconnect();worker.shutdown();}
+    @Override public void close(){closed=true;if(processingLifecycle!=null)processingLifecycle.failed();SecurityHttpTransport active=activeTransport;if(active!=null)active.disconnectActive();worker.shutdown();}
 }

@@ -4,6 +4,7 @@ package com.opensaab.checker;
 import android.content.Context;
 import android.content.pm.*;
 import com.opensaab.usb.CompatibilityCheck;
+import com.opensaab.usb.ReleaseVersion;
 import java.io.*;
 import java.net.*;
 import java.security.MessageDigest;
@@ -15,7 +16,6 @@ import org.json.*;
 public final class SetupRelease {
     public static final String CATALOG="https://www.opensaab.com/static/t2/releases.json";
     static final String SIGNER="23dbf0c1c5ba4179e95bda88d6160f97067d601131e260de751e3b8c9c8088b7";
-    static final String ROOT="https://github.com/djfremen/OpenSAAB-T2/releases/download/";
     public final String abi,packageName,version,url,sha;
     public final int code;public final long bytes;
     SetupRelease(JSONObject o)throws Exception{
@@ -23,13 +23,10 @@ public final class SetupRelease {
         boolean arm32="armeabi-v7a".equals(abi);
         if(!arm32 && !"arm64-v8a".equals(abi))throw new IOException("Unknown architecture");
         String pkg=arm32?"com.opensaab.tech2.headunit32":"com.opensaab.tech2";
-        String tag=arm32?"headunit-v"+version:"v"+version,prefix=ROOT+tag+"/",q=java.util.regex.Pattern.quote(version);
-        String file=url.startsWith(prefix)?url.substring(prefix.length()):"";
-        boolean validFile=arm32
-            ?("OpenSAAB-T2-headunit-armeabi-v7a.apk".equals(file)||("OpenSAAB-T2-headunit-"+version+"-armeabi-v7a.apk").equals(file)||file.matches("OpenSAAB_32_[0-9]{2}[A-Z]{3}[0-9]{2}_v"+q+"\\.apk"))
-            :("OpenSAAB-T2-arm64-v8a.apk".equals(file)||("OpenSAAB-T2-"+version+"-arm64-v8a.apk").equals(file)||file.matches("OpenSAAB_64_[0-9]{2}[A-Z]{3}[0-9]{2}_v"+q+"\\.apk"));
-        if(!pkg.equals(packageName)||!validFile||!sha.matches("[a-f0-9]{64}")||bytes<100000||bytes>32*1024*1024||code<1
-                ||!version.matches(arm32?"[0-9]+\\.[0-9]+\\.[0-9]+-headunit\\.[0-9]+":"[0-9]+\\.[0-9]+\\.[0-9]+(?:-preview\\.[0-9]+)?"))throw new IOException("Invalid release information");
+        if(!pkg.equals(packageName)||!ReleaseVersion.validAsset(arm32,version,url)
+                ||!sha.matches("[a-f0-9]{64}")||bytes<100000||bytes>32*1024*1024
+                ||code<1||code!=ReleaseVersion.catalogCode(arm32,version))
+            throw new IOException("Invalid release information");
     }
     static boolean releaseSigned(PackageInfo installed) {
         if (installed == null || installed.signatures == null || installed.signatures.length != 1) return false;

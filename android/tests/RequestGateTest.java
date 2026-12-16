@@ -16,6 +16,10 @@ public final class RequestGateTest {
         check(!gate.consume(third),"background cancellation did not invalidate grant");
         long fourth=gate.begin(),fifth=gate.begin();
         check(!gate.consume(fourth) && gate.consume(fifth),"superseded request admitted");
+        long timedOut=gate.begin();
+        check(gate.consume(timedOut)&&!gate.consume(timedOut),"late grant started work after timeout");
+        long retry=gate.begin();
+        check(!gate.consume(timedOut)&&gate.consume(retry),"old timeout consumed retry");
         RequestGate recreated=new RequestGate();long replacement=recreated.begin();
         check(!recreated.consume(fifth) && recreated.consume(replacement),"old Activity grant started recreated Activity");
         System.out.println("REQUEST_GATE_TESTS PASS; Android/USB/hardware not opened");

@@ -22,17 +22,23 @@ def verify_artifacts(artifacts, lock):
     return receipt
 
 class ReportDependencies:
-    def __init__(self, repo, output, env):
+    def __init__(self, repo, output, env, *, cached_manifest=None, offline=False):
         self.repo, self.output, self.env = repo, output, env
         manifest = output / 'report-dependencies.json'
-        resolver_env = dict(env)
-        java = os.environ.get('OPENSAAB_GRADLE_JAVA_HOME')
-        if not java:
-            java = subprocess.check_output(['/usr/libexec/java_home', '-v', '21'], text=True).strip()
-        resolver_env['JAVA_HOME'] = java
-        subprocess.run([str(repo/'gradlew'), ':app:exportReportDependencies',
-                        '-PreportDependencyOutput='+str(manifest), '--console=plain'],
-                       cwd=repo, env=resolver_env, check=True)
+        if cached_manifest is not None:
+            # Only reuse the exported paths. The graph and every byte are still
+            # checked below against this checkout's locked artifact set.
+            shutil.copyfile(cached_manifest, manifest)
+        else:
+            resolver_env = dict(env)
+            java = os.environ.get('OPENSAAB_GRADLE_JAVA_HOME')
+            if not java:
+                java = subprocess.check_output(['/usr/libexec/java_home', '-v', '21'], text=True).strip()
+            resolver_env['JAVA_HOME'] = java
+            subprocess.run([str(repo/'gradlew'), ':app:exportReportDependencies',
+                            '-PreportDependencyOutput='+str(manifest), '--console=plain',
+                            *(['--offline'] if offline else [])],
+                           cwd=repo, env=resolver_env, check=True)
         artifacts = json.loads(manifest.read_text())
         lock_path=repo/'android/tech2-app/report-dependencies.lock.json'
         receipt=verify_artifacts(artifacts,json.loads(lock_path.read_text()))

@@ -14,6 +14,7 @@ public final class ChipsoftIdentityTest {
             check(p.receive(response)==null);
         }
         ChipsoftIdentity p=new ChipsoftIdentity();check(p.receive(response)==null);
+        p.request(REQUEST);check("1.5.1".equals(p.receive(reply("1.5.1"))));
         p.request(REQUEST);check("1.6.0-beta".equals(p.receive(reply("1.6.0-beta"))));
         p.request(REQUEST);byte[] bad=response.clone();bad[6]++;check(p.receive(bad)==null);
         p.request(REQUEST);bad=response.clone();bad[4]=1;check(p.receive(bad)==null);

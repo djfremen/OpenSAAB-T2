@@ -21,5 +21,44 @@ public final class AppBuildProfile {
         try{String[] parts=version.split("-",2)[0].split("\\.");modern=Integer.parseInt(parts[0])>0||Integer.parseInt(parts[1])>=3;}catch(Exception unknown){}
         return "OpenSAAB "+version+" "+(modern?(isHeadunit32(c)?"Android (32-bit Legacy)":"Android (64-bit)"):(isHeadunit32(c)?"ARM32":"ARM64"));
     }
+    static org.json.JSONObject buildMetadata(Context context) throws Exception {
+        try (java.io.InputStream in = context.getAssets().open("build.json")) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[1024];
+            for (int n; (n = in.read(buffer)) != -1;) {
+                if (out.size() + n > 4096) throw new java.io.IOException("Build metadata limit");
+                out.write(buffer, 0, n);
+            }
+            org.json.JSONObject metadata = new org.json.JSONObject(
+                new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
+            if (!installedVersion(context).equals(metadata.getString("version_name")))
+                throw new java.io.IOException("Version mismatch");
+            return metadata;
+        }
+    }
+    /** Only the pinned slim profile shares the byte-identical USB and MX+ worker. */
+    public static String mxWorker(Context context) {
+        if ("com.opensaab.tech2.serialdev".equals(context.getPackageName())
+                && installedVersion(context).matches("0\\.3\\.0-dev\\.(slim|writeback)\\.[1-9][0-9]?")) {
+            try {
+                org.json.JSONObject build = buildMetadata(context);
+                if ("arm64-v8a".equals(build.optString("architecture"))
+                        && "libtech2_emu.so".equals(build.optString("mx_worker")))
+                    return "libtech2_emu.so";
+            } catch (Exception invalid) { /* A missing separate worker disables this route. */ }
+        }
+        return "libtech2_mx.so";
+    }
+    /** Packaged build.json capability gate for Physical Tech 2 companion in release builds. */
+    public static boolean physicalTech2Enabled(Context context) {
+        if (!"com.opensaab.tech2".equals(context.getPackageName())) return false;
+        try {
+            org.json.JSONObject build = buildMetadata(context);
+            return "arm64-v8a".equals(build.optString("architecture"))
+                    && build.optBoolean("physical_tech2", false);
+        } catch (Exception invalid) {
+            return false;
+        }
+    }
     private AppBuildProfile() {}
 }

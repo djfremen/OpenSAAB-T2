@@ -14,11 +14,26 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def android_version_code(version):
+    """Coordinated public identities only. Private dev attempts use the targeted builder."""
+    match = re.fullmatch(r'(\d{1,2})\.(\d{1,2})\.(\d{1,2})(?:-(preview|beta)\.([1-9]\d?))?', version)
+    if not match:
+        raise ValueError('Invalid coordinated version')
+    major, minor, patch = map(int, match.groups()[:3])
+    modern = (major, minor, patch) >= (0, 3, 0)
+    channel = match[4]
+    if channel and channel != ('beta' if modern else 'preview'):
+        raise ValueError('Invalid coordinated prerelease channel')
+    suffix = 999 if not channel else (500 if modern else 0) + int(match[5])
+    return major * 10000000 + minor * 100000 + patch * 1000 + suffix
+
+
 def load(root=ROOT):
     root = Path(root)
     value = json.loads((root / 'releases/cohort.json').read_text())
-    if value.get('schema') != 1 or not re.fullmatch(r'\d+\.\d+\.\d+-preview\.[1-9]\d*', value.get('version', '')):
-        raise ValueError('A full coordinated preview version is required')
+    if value.get('schema') != 1 or not isinstance(value.get('version'), str):
+        raise ValueError('A full coordinated version is required')
+    android_version_code(value['version'])
     for name, expected in value['contracts'].items():
         path = (root / name).resolve()
         if not path.exists() and name.startswith('emulator/ui/'):
@@ -31,6 +46,11 @@ def load(root=ROOT):
 def identity(value, target):
     item = value['targets'][target]
     version = value['version']
+    if target in ('android-arm32', 'android-arm64') and android_version_code(version) >= 300000:
+        label = 'Android (64-bit)' if target == 'android-arm64' else 'Android (32-bit Legacy)'
+        return {'version': version, 'target': target, **item, 'display_architecture': label,
+                'artifact_stem': f"OpenSAAB-{version}-{target}",
+                'display_name': f"OpenSAAB {version} {label}"}
     return {'version': version, 'target': target, **item,
             'artifact_stem': f"OpenSAAB-{version}-{item['platform']}-{item['architecture']}",
             'display_name': f"OpenSAAB {version} {item['display_architecture']}"}
@@ -49,9 +69,8 @@ def validate_sources(root, value, target=None):
     android = root / 'android/tech2-app/preview-build.json'
     if android.exists() and (target is None or target.startswith('android-')):
         spec = json.loads(android.read_text())
-        major, minor, patch, attempt = map(int, re.fullmatch(r'(\d+)\.(\d+)\.(\d+)-preview\.(\d+)', version).groups())
         need(spec['application_version'] == version, 'Android application version differs')
-        need(spec['version_code'] == major*10000000+minor*100000+patch*1000+attempt, 'Android versionCode differs')
+        need(spec['version_code'] == android_version_code(version), 'Android versionCode differs')
         for name in ('Cargo.toml', 'core-recovered/emulator/Cargo.toml', 'core-mdi/mdi-firmware-engine/OpenSAAB-T2/Cargo.toml', 'android/adapters/mdi/native/Cargo.toml'):
             text = (root/name).read_text().split('[package]', 1)[1].split('\n[', 1)[0]
             need(re.search(r'(?m)^version\s*=\s*"' + re.escape(version) + '"', text), name + ': version differs')
@@ -172,7 +191,10 @@ def validate_receipts(value, records, qualify=False, artifacts=None):
                 errors.append(target + ': native format/architecture/platform differs')
         for surface in ('installed_name', 'program_name', 'window_title', 'installer_name', 'manifest_name'):
             text = record.get(surface, '')
-            if value['version'] not in text or not any(a in text for a in (expected['architecture'], expected['display_architecture'])):
+            labels = (expected['architecture'], expected['display_architecture'])
+            if target.startswith('android-') and android_version_code(value['version']) >= 300000:
+                labels = (target,) if surface in ('installer_name', 'manifest_name') else (expected['display_architecture'],)
+            if value['version'] not in text or not any(a in text for a in labels):
                 errors.append(target + ': identity surface differs: ' + surface)
         for adapter in value['required_adapters']:
             evidence = record.get('adapters', {}).get(adapter, {})

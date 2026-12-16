@@ -40,11 +40,24 @@ final class MdiUsbConfiguration {
         select(port,required,trace,false);
     }
     static void select(Port port,int required,Trace trace,boolean reinitialize)throws IOException {
+        select(port,required,trace,reinitialize,false,0);
+    }
+
+    // A successful switch can invalidate the old descriptor. Only startup owns
+    // the settle/reopen loop and may defer a missing readback to a fresh handle.
+    static boolean selectForStartup(Port port,Trace trace,boolean reinitialize,int switches)throws IOException {
+        select(port,2,trace,reinitialize,true,switches);
+        return trace.changed || trace.reinitialized;
+    }
+
+    private static void select(Port port,int required,Trace trace,boolean reinitialize,
+                               boolean startup,int switches)throws IOException {
         check(port);trace.before=port.configuration();check(port);
         // Linux rejects SET_CONFIGURATION while a kernel driver owns an interface,
         // even when selecting the already-active configuration.
         if(trace.before==required&&!reinitialize){trace.after=trace.before;return;}
         check(port);
+        if(switches>=2)throw new IOException("MDI USB configuration did not persist after restart");
         if(!trySelect(port,required,trace)){
             // Only EBUSY indicates interface ownership. Do not detach drivers
             // after a permission denial, stall, disconnect or another I/O error.
@@ -68,7 +81,15 @@ final class MdiUsbConfiguration {
             if(!trySelect(port,required,trace))throw failed(required,trace);
         }
         trace.changed=trace.before!=required;trace.reinitialized=trace.before==required;
-        check(port);trace.after=port.configuration();
+        check(port);
+        try {
+            trace.after=port.configuration();
+        } catch(IOException missingReadback) {
+            check(port);
+            if(!startup)throw missingReadback;
+            return;
+        }
+        check(port);
         if(trace.after!=required)throw new IOException("MDI USB configuration readback mismatch");
     }
 }

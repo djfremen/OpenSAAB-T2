@@ -5,7 +5,7 @@ use crate::{
     adapters::common::usb::SocketUsb,
     can_adapter::{Backend, CompletionSource, Event},
     candi_cpu::{CanFrame, CanTransmission},
-    chipsoft_channel::{command, decode_read, setup, words, Client, PROTOCOLS},
+    chipsoft_channel::{command, decode_read, words, Client, PROTOCOLS},
 };
 use std::{
     fs::OpenOptions,
@@ -177,20 +177,12 @@ impl Bridge {
             let mut rx_count = 0u64;
             let mut diagnostics = crate::adapter_diagnostics::Recorder::new(&diagnostics_dir,"chipsoft",if direct_serial {"usb_cdc"} else {"android_usb"});
             let operation = (|| -> Result<(), String> {
-                let id = c.checked(&command(1, vec![]))?;
-                let accepted = id.payload.starts_with(b"CHIPSOFT J2534 Pro v. 1.5.2");
-                diagnostics.chipsoft_reply(&id.payload,accepted);
-                if !accepted {
-                    return Err("Unvalidated Chipsoft firmware version".into());
-                }
-                diagnostics.stage("channel_open");
-                c.checked(&command(8, vec![]))?;
-                for (i, p) in PROTOCOLS.iter().enumerate() {
-                    opened[i] = true;
-                    for f in setup(*p)? {
-                        c.checked(&f)?;
+                super::identity::open_channels(&mut c, &mut opened, |payload, accepted| {
+                    diagnostics.chipsoft_reply(payload, accepted);
+                    if accepted {
+                        diagnostics.stage("channel_open");
                     }
-                }
+                })?;
                 diagnostics.ready();
                 ready.try_send(()).map_err(|_| "Native startup cancelled")?;
                 while !cancelled.load(Ordering::Relaxed) {
@@ -209,7 +201,11 @@ impl Bridge {
                                 }
                                 let f = crate::chipsoft_channel::transmit(controller, &tx)?;
                                 writeln!(log,"TX t_us={} controller={controller} ticket={} id={:03X} data={:02X?} origin=original-candi",began.elapsed().as_micros(),tx.ticket,tx.frame.id,tx.frame.data).map_err(|e|e.to_string())?;
-                                let reply = c.checked(&f)?;
+                                let reply = match c.checked(&f) {
+                                    Ok(r) => r,
+                                    Err(e) if e == "HOST_STOPPED" => return Ok(()),
+                                    Err(e) => return Err(e),
+                                };
                                 if reply.payload.len() != 8 || reply.payload[4..] != [0; 4] {
                                     return Err("Unexpected Chipsoft transmit result".into());
                                 }
@@ -227,7 +223,11 @@ impl Bridge {
                         }
                     }
                     for p in PROTOCOLS {
-                        let reply = c.exchange(&command(0x10, words(&[p, 10])))?;
+                        let reply = match c.exchange(&command(0x10, words(&[p, 10]))) {
+                            Ok(r) => r,
+                            Err(e) if e == "HOST_STOPPED" => return Ok(()),
+                            Err(e) => return Err(e),
+                        };
                         if reply.status == 0x85 && reply.payload.is_empty() {
                             continue;
                         }

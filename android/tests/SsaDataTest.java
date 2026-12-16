@@ -25,6 +25,29 @@ public final class SsaDataTest {
         byte[] partial=reply.clone();partial[0x138]=(byte)255;partial[0x139]=(byte)255;reject(()->SsaData.validateReply(input,partial));
         if(!SsaData.needsAccess("Help\nYou need Security Access from TIS2000\n1. Disconnect Tech 2 from Vehicle."))throw new AssertionError("Prompt missed");
         if(SsaData.needsAccess("F6: Get Security Access")||SsaData.needsAccess("No security access required"))throw new AssertionError("False prompt");
+        if(!SsaData.accessGranted("Add SPA Task Status\nChecking Preconditions OK\nChecking SPS OK\nChecking Security Access OK\nAdding Unit Working"))throw new AssertionError("SPA Security Access OK missed");
+        if(!SsaData.accessGranted("Security Access granted")||!SsaData.accessGranted("Security Access already granted"))throw new AssertionError("Standalone Security Access granted missed");
+        if(SsaData.accessGranted("Add SPA Task Status\nChecking Preconditions OK\nChecking SPS OK\nChecking Security Access Working\nAdding Unit")
+                ||SsaData.accessGranted("Checking Security Access\nReading all vehicle VINs OK\nReading all vehicle Seed OK")
+                ||SsaData.accessGranted("Help\nYou need Security Access from TIS2000\n1. Disconnect Tech 2 from Vehicle.")
+                ||SsaData.accessGranted("All\nF6: Get Security Access")
+                ||SsaData.accessGranted("Checking Security Access Failed"))throw new AssertionError("False accessGranted positive");
+        Path receiptDir=Files.createTempDirectory("ssa-receipt-test");
+        try{
+            File receiptFile=receiptDir.resolve("status.properties").toFile();
+            java.time.Instant t0=java.time.Instant.parse("2026-12-16T22:31:54Z");
+            SecurityAccessStatus st=new SecurityAccessStatus("YS3FF49Y541000000","chipsoft-1",t0);
+            try{st.granted(new File("chipsoft-2"),t0.plusSeconds(10));throw new AssertionError("Granted before import");}catch(IllegalStateException expected){}
+            st.processed("OpenSAAB","OSSEC-671494e2b1904343ae899d8fb833b31e",t0.plusSeconds(3));
+            st.imported(reply,t0.plusSeconds(5));
+            if(st.granted())throw new AssertionError("Granted before firmware confirmation");
+            st.granted(new File("chipsoft-2"),t0.plusSeconds(60));
+            if(!st.granted()||!st.summary(false,true,true).startsWith("Security access granted"))throw new AssertionError("Granted state/summary missing");
+            if(!st.details(true,true).contains("Live vehicle acceptance confirmed in original firmware"))throw new AssertionError("Granted details missing");
+            st.save(receiptFile);
+            SecurityAccessStatus reloaded=SecurityAccessStatus.read(receiptFile);
+            if(reloaded==null||!reloaded.granted()||!"chipsoft-2".equals(reloaded.data.getProperty("granted_session")))throw new AssertionError("Granted receipt reload mismatch");
+        }finally{try(var files=Files.walk(receiptDir)){files.sorted(Comparator.reverseOrder()).forEach(f->f.toFile().delete());}}
         Path witness=Files.createTempDirectory("ssa-native-witness");
         try{
             String localized="TIS2000 · transfer instructions from the original diagnostic card";

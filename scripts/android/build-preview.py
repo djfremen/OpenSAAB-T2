@@ -84,8 +84,9 @@ def main():
         raise ValueError('Unsupported preview build specification')
     version = spec['application_version']
     sys.path.insert(0, str(REPO / 'tools/release'))
-    from cohort import load
-    if version != load(REPO)['version']:
+    from cohort import android_version_code, identity, load
+    cohort = load(REPO)
+    if version != cohort['version'] or spec['version_code'] != android_version_code(version):
         raise ValueError('Preview differs from the coordinated product version')
     output = args.output.resolve()
     if output == REPO or REPO in output.parents or output.exists():
@@ -239,8 +240,11 @@ def main():
                    '--output-dir', output / 'package'])
     if source_revision() != commit:
         raise ValueError('Source changed during the build; artifact cannot receive a clean source receipt')
-    packaged = output / 'package' / ('OpenSAAB-T2-' + version + '-arm64-v8a.apk')
-    apk = output / ('OpenSAAB-' + version + '-android-arm64-v8a.apk')
+    target = identity(cohort, 'android-arm64')
+    stem = target['artifact_stem']
+    packaged_name = stem + '.apk' if spec['version_code'] >= 300000 else 'OpenSAAB-T2-' + version + '-arm64-v8a.apk'
+    packaged = output / 'package' / packaged_name
+    apk = output / (stem + '.apk')
     shutil.copy2(packaged, apk)
     with zipfile.ZipFile(apk) as archive:
         for name, item in native['components'].items():
@@ -251,7 +255,7 @@ def main():
     source_archive = output / ('OpenSAAB-' + version + '-matching-source.tar.gz')
     with source_archive.open('wb') as stream:
         subprocess.run(['git', 'archive', '--format=tar.gz', commit], cwd=REPO, stdout=stream, check=True)
-    native_archive = output / ('OpenSAAB-' + version + '-android-arm64-v8a-native-components.tar.gz')
+    native_archive = output / (stem + '-native-components.tar.gz')
     with tarfile.open(native_archive, 'w:gz') as archive:
         archive.add(output / 'native-components', arcname='native-components')
         archive.add(output / 'native-components.json', arcname='native-components.json')
@@ -265,7 +269,7 @@ def main():
                                  'Rebuilt common/MX, recovered and MDI firmware engines plus MDI carrier and shared connection worker',
                                  'Explicit unchanged Nano/Chipsoft probes']),
                 'architecture': 'arm64-v8a', 'source_revision': commit, 'source_dirty': False,
-                'build_spec_sha256': sha(spec_path), 'installed_name': 'OpenSAAB ' + version + ' ARM64',
+                'build_spec_sha256': sha(spec_path), 'installed_name': target['display_name'],
                 'session_lifecycle_contract_sha256': sha(REPO/'android/tech2-app/session-lifecycle-contract.json'),
                 'published': False, 'native_components': provenance['components'],
                 'retained_component_sources': historical_sources,
@@ -279,7 +283,7 @@ def main():
                                  'independent_byte_for_byte_rebuild': 'not performed',
                                  'installed_target': 'not performed', 'physical_adapters': 'not performed'}}
     write_json(output / 'candidate-manifest.json', manifest)
-    write_json(output / ('OpenSAAB-' + version + '-android-arm64-v8a-manifest.json'), manifest)
+    write_json(output / (stem + '-manifest.json'), manifest)
     print(json.dumps({'artifact': str(apk), 'sha256': sha(apk), 'source_revision': commit}))
 
 

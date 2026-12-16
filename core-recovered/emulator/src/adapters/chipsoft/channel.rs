@@ -121,8 +121,10 @@ impl<T: UsbTransport> Client<T> {
             }
             Err(format!("Chipsoft deadline; {:?}", self.decoder.finish()))
         })();
-        if result.is_err() {
-            self.failed = true;
+        if let Err(ref err) = result {
+            if err != "HOST_STOPPED" {
+                self.failed = true;
+            }
         }
         result
     }
