@@ -63,7 +63,7 @@ public final class VinPrivacy {
     public static Button toggle(android.content.Context context) {
         Button b = new Button(context);
         b.setTag("vin-privacy");
-        SessionStyle.button(b, false);
+        ButtonStyle.button(b, false);
         b.setOnClickListener(v -> setShown(!shown));
         toggles.put(b, true);
         label(b);

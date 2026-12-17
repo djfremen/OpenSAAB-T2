@@ -13,6 +13,7 @@
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <application android:name="com.opensaab.usb.OpenSaabApplication" android:label="OpenSAAB T2" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:debuggable="true" android:extractNativeLibs="true" android:allowBackup="false" android:enableOnBackInvokedCallback="true" android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name="com.opensaab.usb.SupportReportActivity" android:exported="false" />
+        <provider android:name="com.opensaab.usb.VideoShareProvider" android:authorities="com.opensaab.tech2.test-videos" android:exported="false" android:grantUriPermissions="true" />
         <provider android:name="com.opensaab.usb.SupportReportProvider" android:authorities="com.opensaab.tech2.support-reports" android:exported="false" android:grantUriPermissions="true" />
         <activity android:name="com.opensaab.usb.FirmwareActivity" android:exported="false" />
         <provider android:name="com.opensaab.usb.DtcReportProvider" android:authorities="com.opensaab.tech2.dtc-reports" android:exported="false" android:grantUriPermissions="true" />

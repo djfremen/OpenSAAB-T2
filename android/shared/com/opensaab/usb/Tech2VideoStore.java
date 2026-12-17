@@ -72,6 +72,16 @@ final class Tech2VideoStore {
         for (File f : saved) if (!f.equals(clip) && ++kept > KEEP && !f.delete()) throw new IOException();
     }
 
+    // Read-only lookup. Do not run clips() here, as another recording may be in progress.
+    File shareable(String name) throws IOException {
+        if (name == null || !name.matches(STEM + "\\.mp4")) throw new IOException();
+        File file = new File(folder, name);
+        if (!file.isFile() || file.length() == 0
+                || !new File(folder.getCanonicalFile(), name).equals(file.getCanonicalFile()))
+            throw new IOException();
+        return file;
+    }
+
     void delete(File clip) throws IOException {
         if (!folder.equals(clip.getParentFile()) || !clip.getName().matches(STEM + "\\.mp4")
                 || !clip.isFile() || !clip.delete()) throw new IOException();

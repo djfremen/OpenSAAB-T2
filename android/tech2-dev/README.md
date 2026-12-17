@@ -51,7 +51,9 @@ The same control is available in Recording and history on the home screen and th
 Physical Tech 2 sheet. Stop the video with that control. **Stop and close**
 belongs to the serial reader. Starting or stopping video never opens or
 closes a cable. Use **Start recording → Saved videos** to watch a private
-clip and optionally delete it after confirmation.
+clip. Use **Share video → Choose app** after checking for personal information.
+Only the selected MP4 is shared through Android. Use a private recipient.
+**Delete video** still requires confirmation.
 
 The silent H.264 MP4 samples app content, the physical reader and its prompts,
 with tap markers, UTC and elapsed time. It can include sensitive on-screen
@@ -59,9 +61,9 @@ information. This is a view-level recording. Other activities, unrelated
 dialogs, system permission prompts, notifications and the handheld are
 outside its coverage. Backgrounding the main screen ends recording. Up to
 three clips of five minutes each stay under no_backup/tech2-screen-videos.
-A failed encode or process interruption can lose the current clip. There is
-no sharing, external media library entry, microphone or display permission.
-Keep private files off support reports and out of uploads.
+A failed encode or process interruption can lose the current clip. No clip is added
+to the gallery, automatically uploaded or included in a support report.
+No microphone or display permission is used.
 
 To pair a clip with adapter data, opt into **Record next RS-232 exchange for
 replay** separately after selecting the cable. The video shows the random

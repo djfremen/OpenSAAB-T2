@@ -75,13 +75,13 @@ final class Tech2Video {
         paint.setTypeface(Typeface.MONOSPACE);
         dot.setShape(GradientDrawable.OVAL);
         dot.setColor(0xfff53646);
-        dot.setStroke(SessionStyle.dp(a,1), 0xffffffff);
+        dot.setStroke(ButtonStyle.dp(a,1), 0xffffffff);
     }
 
     static Button control(Activity a) {
         Button button = new Button(a);
         button.setTag("private-test-video");
-        SessionStyle.button(button, false);
+        ButtonStyle.button(button, false);
         buttons.put(button, true);
         update(button);
         button.setOnClickListener(v -> {
@@ -90,7 +90,7 @@ final class Tech2Video {
                 return;
             }
             new AlertDialog.Builder(a).setTitle("Record a private test video?")
-                .setMessage("Save a silent MP4 of the welcome screen, workspace and Physical Tech 2 with tap markers and UTC time. Visible details may include a VIN. OpenSAAB pop-ups are included; other apps, the keyboard and system dialogs are excluded. VINs stay hidden unless you tap Show VIN.\n\nContinues across OpenSAAB screens, including adapter connection. Pauses while another app is open and stops after 5 minutes. Keeps the last 3 videos. RS-232 recording is separate.")
+                .setMessage("Save a silent MP4 of OpenSAAB with tap markers and UTC time. Visible details may include a VIN. OpenSAAB pop-ups are included; other apps, the keyboard and system dialogs are excluded. VINs stay hidden unless you tap Show VIN.\n\nStays private until you choose Share video. Pauses while another app is open and stops after 5 minutes. Keeps the last 3 videos. Reports are separate.")
                 .setNegativeButton("Cancel", null)
                 .setNeutralButton("Saved videos", (dialog, which) -> library(a))
                 .setPositiveButton("Start video", (dialog, which) -> {
@@ -110,7 +110,7 @@ final class Tech2Video {
         Button disclosure = new Button(a);
         disclosure.setText("Recording and history");
         disclosure.setTag("recording-history");
-        SessionStyle.button(disclosure, false);
+        ButtonStyle.button(disclosure, false);
         section.addView(disclosure, new LinearLayout.LayoutParams(-1, -2));
         Button video = control(a);
         buttons.put(video, false);
@@ -120,7 +120,7 @@ final class Tech2Video {
         body.setOrientation(LinearLayout.VERTICAL);
         Button clips = new Button(a);
         clips.setText("Saved videos");
-        SessionStyle.button(clips, false);
+        ButtonStyle.button(clips, false);
         clips.setOnClickListener(v -> {
             if (current != null) message(a, "Stop video before playing a saved clip.");
             else library(a);
@@ -149,7 +149,7 @@ final class Tech2Video {
         b.setEnabled(session == null || (own && !session.finishing));
         if (session == null) {
             b.setText("Start recording");
-            SessionStyle.button(b, false);
+            ButtonStyle.button(b, false);
         } else {
             b.setTextColor(0xffffc3c5);
             b.setText(!own || session.finishing ? "Saving video…" : !session.ready ? "Starting video…" :
@@ -343,7 +343,7 @@ final class Tech2Video {
             if (indicator != null) indicator.getOverlay().remove(dot);
             indicator = content;
             if (indicator != null) {
-                int r = SessionStyle.dp(target, 6);
+                int r = ButtonStyle.dp(target, 6);
                 dot.setBounds(r, r, 3*r, 3*r);
                 indicator.getOverlay().add(dot);
             }
@@ -529,8 +529,9 @@ final class Tech2Video {
         if (live(a)) Toast.makeText(a, msg, Toast.LENGTH_LONG).show();
     }
 
-    private static void library(Activity a) {
-        if (current != null || !live(a)) return;
+    static void library(Activity a) {
+        if (!live(a)) return;
+        if (current != null) { message(a, "Stop video before playing a saved clip."); return; }
         Tech2VideoStore store = new Tech2VideoStore(a.getNoBackupFilesDir());
         worker.execute(() -> {
             try {
@@ -552,10 +553,12 @@ final class Tech2Video {
     }
 
     private static void review(Activity a, Tech2VideoStore store, File clip) {
-        if (current != null || !live(a)) return;
+        if (!live(a)) return;
+        if (current != null) { message(a, "Stop video before playing a saved clip."); return; }
         VideoView video = new VideoView(a);
         AlertDialog player = new AlertDialog.Builder(a).setTitle(Tech2VideoStore.label(clip))
                 .setView(video).setPositiveButton("Done", null)
+                .setNegativeButton("Share video", (d,w) -> VideoShareProvider.confirm(a, clip))
                 .setNeutralButton("Delete video", (d,w) ->
                     new AlertDialog.Builder(a).setTitle("Delete this private video?")
                     .setMessage("Serial recordings, timings and card snapshots will be kept.")
@@ -568,9 +571,13 @@ final class Tech2Video {
                     })).show()).create();
         player.setOnDismissListener(d -> video.stopPlayback());
         player.show();
+        Button share = player.getButton(AlertDialog.BUTTON_NEGATIVE);
+        share.setEnabled(false);
+        video.setOnPreparedListener(mp -> share.setEnabled(true));
         MediaController controls = new MediaController(a);
         video.setMediaController(controls);
         video.setOnErrorListener((mp,what,extra) -> {
+            share.setEnabled(false);
             message(a,"Unable to play the video.");
             return true;
         });

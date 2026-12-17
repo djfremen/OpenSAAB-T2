@@ -104,7 +104,7 @@ def main():
             for cls in ("Tech2Home", "Tech2Simulation", "Tech2Read"):
                 require((ui / (cls + ".class")).exists() == preview, name + " overlay leak or omission")
             # Private test video and VIN privacy are part of every build.
-            for cls in ("Tech2Video", "VinPrivacy"):
+            for cls in ("Tech2Video", "VideoShareProvider", "VinPrivacy"):
                 require((ui / (cls + ".class")).exists(), name + " missing " + cls)
             print("PASS", name, "Java compile and overlay inclusion")
             if preview:
