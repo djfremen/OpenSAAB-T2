@@ -17,6 +17,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.text.Layout;
 import android.view.ViewGroup;
@@ -556,8 +557,20 @@ final class Tech2Video {
         if (!live(a)) return;
         if (current != null) { message(a, "Stop video before playing a saved clip."); return; }
         VideoView video = new VideoView(a);
+        // Android stacks the three dialog actions on narrow displays. Leave space
+        // for those actions when VideoView switches to the decoded aspect ratio.
+        FrameLayout preview = new FrameLayout(a) {
+            @Override protected void onMeasure(int width, int height) {
+                int window = a.getWindow().getDecorView().getHeight();
+                int limit = Math.max(ButtonStyle.dp(a, 72), window - ButtonStyle.dp(a, 300));
+                int available = MeasureSpec.getMode(height) == MeasureSpec.UNSPECIFIED
+                        ? limit : Math.min(limit, MeasureSpec.getSize(height));
+                super.onMeasure(width, MeasureSpec.makeMeasureSpec(available, MeasureSpec.AT_MOST));
+            }
+        };
+        preview.addView(video, new FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER));
         AlertDialog player = new AlertDialog.Builder(a).setTitle(Tech2VideoStore.label(clip))
-                .setView(video).setPositiveButton("Done", null)
+                .setView(preview).setPositiveButton("Done", null)
                 .setNegativeButton("Share video", (d,w) -> VideoShareProvider.confirm(a, clip))
                 .setNeutralButton("Delete video", (d,w) ->
                     new AlertDialog.Builder(a).setTitle("Delete this private video?")
