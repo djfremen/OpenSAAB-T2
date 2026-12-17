@@ -39,9 +39,9 @@ run(bt/'aapt', 'package', '-f', '-M', source/'AndroidManifest.xml', '-S', repo/'
 with zipfile.ZipFile(unsigned, 'a') as archive:
     archive.write(build/'classes.dex', 'classes.dex')
     archive.write(repo/'LICENSE', 'assets/legal/LICENSE')
-    archive.writestr('assets/build.json', json.dumps({'source_commit':commit, 'source_repository':'https://github.com/djfremen/OpenSAAB-T2', 'product':'OpenSAAB Setup', 'version':'0.3.4'}))
+    archive.writestr('assets/build.json', json.dumps({'source_commit':commit, 'source_repository':'https://github.com/djfremen/OpenSAAB-T2', 'product':'OpenSAAB Setup', 'version':'0.3.5', 'architecture':'universal'}))
 aligned = build/'aligned.apk'
-apk = build/'OpenSAAB-Setup.apk'
+apk = build/'OpenSAAB-Setup-0.3.5-android-universal.apk'
 run(bt/'zipalign', '-f', '4', unsigned, aligned)
 run(bt/'apksigner', 'sign', '--ks', key, '--ks-key-alias', 'opensaab-release', '--ks-pass', 'file:'+password, '--out', apk, aligned)
 run(bt/'apksigner', 'verify', apk)
