@@ -4,9 +4,32 @@ use serde_json::{json, Value};
 pub const CHIPSOFT_INFO: &str = "https://www.chipsoft.com.ua/2021/01/13/chipsoft-j2534-152.html";
 pub const TESTED_FIRMWARE: &str = "1.5.2";
 pub fn chipsoft(v: &Value) -> Option<Value> {
-    if v["family"] != "chipsoft" || v["compatibility"] != "rejected" || !matches!(v["failure_kind"].as_str(), Some("adapter_firmware_not_validated" | "adapter_startup_failed")) { return None; }
+    if v["family"] != "chipsoft" { return None; }
     let model = v["model"].as_str().filter(|s| ["Chipsoft J2534 Pro", "Chipsoft J2534 Mid", "Chipsoft J2534 Lite"].contains(s));
     let firmware = v["firmware_version"].as_str().filter(|s| crate::adapter_diagnostics::version(s));
+    if v["failed_step"] == "swcan_connect" && v["failed_opcode"] == "0x0004" && v["failed_protocol"] == "0x8008" {
+        let Some(status) = v["failed_status"]
+            .as_str()
+            .filter(|s| s.starts_with("0x") && s.len() >= 4 && s.len() <= 10 && s[2..].bytes().all(|b| b.is_ascii_hexdigit()))
+        else {
+            return None;
+        };
+        let release_note = if v["protocol_cleanup"] == "succeeded" {
+            "High-speed CAN works (which is why VIN read can succeed), and the adapter released cleanly."
+        } else {
+            "High-speed CAN works (which is why VIN read can succeed). Check cleanup status in Console."
+        };
+        return Some(json!({
+            "code": "swcan_not_supported",
+            "title": "Chipsoft adapter rejected SW-CAN (I-bus)",
+            "message": format!(
+                "Detected: {} | firmware {}.\nRejected command: SW-CAN CONNECT (protocol 0x8008, opcode 0x0004, status {}).\n\n{release_note} Full Tech 2 emulation requires Single-Wire CAN (pin 1 / I-bus) support on the adapter.\n\nCheck that the adapter supports SW-CAN (J2534 Pro pin 1 transceiver) and check OBD pin 1 wiring. Leave clone firmware unchanged. Review the issue report to share this diagnostic code.",
+                model.unwrap_or("unavailable"), firmware.unwrap_or("unavailable"), status
+            ),
+            "url": CHIPSOFT_INFO
+        }));
+    }
+    if v["compatibility"] != "rejected" || !matches!(v["failure_kind"].as_str(), Some("adapter_firmware_not_validated" | "adapter_startup_failed")) { return None; }
     let (code, title, explanation, url) = match model {
         Some("Chipsoft J2534 Mid" | "Chipsoft J2534 Lite") => (
             "model_not_validated", "Chipsoft model not validated",
@@ -52,6 +75,37 @@ mod tests {
         let mut v = rejected("Chipsoft J2534 Pro","1.5.1");
         v["compatibility"] = json!("accepted");
         v["failure_kind"] = json!("adapter_startup_failed");
+        assert!(chipsoft(&v).is_none());
+    }
+    #[test]
+    fn swcan_connect_rejection_explains_ibus_requirement() {
+        let mut v = json!({
+            "family": "chipsoft",
+            "compatibility": "accepted",
+            "model": "Chipsoft J2534 Pro",
+            "firmware_version": "1.5.2",
+            "protocol_cleanup": "succeeded",
+            "failed_step": "swcan_connect",
+            "failed_opcode": "0x0004",
+            "failed_protocol": "0x8008",
+            "failed_status": "0x0007"
+        });
+        let advice = chipsoft(&v).unwrap();
+        assert_eq!(advice["code"], "swcan_not_supported");
+        assert_eq!(advice["url"], CHIPSOFT_INFO);
+        let msg = advice["message"].as_str().unwrap();
+        assert!(msg.contains("0x8008"));
+        assert!(msg.contains("0x0007"));
+        assert!(msg.contains("Single-Wire CAN"));
+        assert!(msg.contains("released cleanly"));
+
+        v["protocol_cleanup"] = json!("failed");
+        let failed_msg = chipsoft(&v).unwrap()["message"].as_str().unwrap().to_owned();
+        assert!(!failed_msg.contains("released cleanly"));
+        assert!(failed_msg.contains("Check cleanup status"));
+
+        // Uncertain transport error (missing failed_status) must NOT claim swcan_not_supported.
+        v["failed_status"] = Value::Null;
         assert!(chipsoft(&v).is_none());
     }
 }

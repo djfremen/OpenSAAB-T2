@@ -175,14 +175,36 @@ impl Bridge {
             let mut rx_count = 0u64;
             let operation = (|| -> Result<(), String> {
                 let id = c.checked(&command(1, vec![]))?;
-                if !id.payload.starts_with(b"CHIPSOFT J2534 Pro v. 1.5.2") {
-                    return Err("Unvalidated Chipsoft firmware version".into());
+                let id_text = std::str::from_utf8(&id.payload)
+                    .map(|s| s.trim_end_matches('\0'))
+                    .unwrap_or("");
+                if !id_text.starts_with("CHIPSOFT J2534 Pro v. ")
+                    || !id_text.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+                {
+                    return Err("Chipsoft startup failed: invalid or unsupported adapter identity".into());
                 }
                 c.checked(&command(8, vec![]))?;
                 for (i, p) in PROTOCOLS.iter().enumerate() {
-                    opened[i] = true;
-                    for f in setup(*p)? {
-                        c.checked(&f)?;
+                    for (step_idx, f) in setup(*p)?.into_iter().enumerate() {
+                        match c.exchange(&f) {
+                            Ok(reply) if reply.status == 0 => {
+                                if step_idx == 0 {
+                                    opened[i] = true;
+                                }
+                            }
+                            Ok(reply) => {
+                                return Err(format!(
+                                    "Chipsoft opcode={:04X} status={:04X} protocol={p:04X}",
+                                    reply.opcode, reply.status
+                                ));
+                            }
+                            Err(err) => {
+                                if step_idx == 0 {
+                                    opened[i] = true;
+                                }
+                                return Err(err);
+                            }
+                        }
                     }
                 }
                 ready.try_send(()).map_err(|_| "Native startup cancelled")?;

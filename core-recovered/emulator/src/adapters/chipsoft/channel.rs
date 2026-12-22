@@ -85,6 +85,23 @@ pub struct Client<T> {
     decoder: Decoder,
     failed: bool,
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CheckedError {
+    /// Adapter returned a valid framed reply with a non-zero status code.
+    Status { opcode: u16, status: u16 },
+    /// Transport, timeout, framing, or host-stop error (adapter state uncertain).
+    Transport(String),
+}
+impl CheckedError {
+    pub fn message(&self) -> String {
+        match self {
+            Self::Status { opcode, status } => {
+                format!("Chipsoft opcode={opcode:04X} status={status:04X}")
+            }
+            Self::Transport(msg) => msg.clone(),
+        }
+    }
+}
 impl<T: UsbTransport> Client<T> {
     pub fn new(transport: T) -> Self {
         Self {
@@ -128,15 +145,18 @@ impl<T: UsbTransport> Client<T> {
         }
         result
     }
-    pub fn checked(&mut self, frame: &Frame) -> Result<Frame, String> {
-        let r = self.exchange(frame)?;
+    pub fn checked_detailed(&mut self, frame: &Frame) -> Result<Frame, CheckedError> {
+        let r = self.exchange(frame).map_err(CheckedError::Transport)?;
         if r.status != 0 {
-            return Err(format!(
-                "Chipsoft opcode={:04X} status={:04X}",
-                r.opcode, r.status
-            ));
+            return Err(CheckedError::Status {
+                opcode: r.opcode,
+                status: r.status,
+            });
         }
         Ok(r)
+    }
+    pub fn checked(&mut self, frame: &Frame) -> Result<Frame, String> {
+        self.checked_detailed(frame).map_err(|e| e.message())
     }
 }
 #[cfg(test)]

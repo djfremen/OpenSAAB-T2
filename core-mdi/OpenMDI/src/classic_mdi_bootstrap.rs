@@ -14,8 +14,9 @@ const BASE_KEY: [u8; 56] = [
     0x02, 0x58, 0x16, 0x16, 0x46, 0x29, 0xb0, 0x07,
 ];
 
-/// Use a freshly validated announcement serial. Inventory validation in the
-/// shared management core rejects other PDU versions before registration/START.
+/// Use a freshly validated announcement serial. Inventory validation checks
+/// the PDU application entry and records whether its version matches the
+/// observed 2.5.33.154 reference without strictly rejecting other valid versions.
 pub fn attempt(ip: IpAddr, serial: u32, action: &str, instance: &str) -> Value {
     let mut report = management::attempt(ip, serial, &BASE_KEY, action, instance);
     report["management_bootstrap"] = "built_in_classic_mdi_2.5.33.154".into();

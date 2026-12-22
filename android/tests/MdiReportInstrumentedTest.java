@@ -53,6 +53,9 @@ public final class MdiReportInstrumentedTest extends Instrumentation {
             check(!pre.nativeLaunched&&pre.exitCode==null&&pre.failed,"Carrier exit fabricated a child exit");
             check(pre.managementReason.equals("pdu_already_running"),"Management subreason not propagated to outcome");
             check(MdiSessionOutcome.failureMessage(pre.failureCategory,pre.managementReason).contains("PDU already running"),"Management subreason not shown in UI headline");
+            check(MdiSessionOutcome.failureMessage(pre.failureCategory,pre.managementReason,"2.1.135.13").contains("PDU 2.1.135.13"),"Observed PDU version not shown in UI failure headline");
+            check(MdiSessionOutcome.pduNotice("2.1.135.13").contains("unverified")&&MdiSessionOutcome.pduNotice("2.1.135.13").contains("2.5.33.154"),"Unverified PDU notice missing");
+            check(MdiSessionOutcome.pduNotice("2.5.33.154").equals("MDI PDU: 2.5.33.154"),"Verified PDU notice wrong");
             check(child.nativeLaunched&&child.exitCode==3&&child.failed,"Firmware child exit lost");
             check(!MdiSessionOutcome.failureMessage(secret,secret).contains(secret),"Arbitrary native message escaped into UI");
             for(int status:new int[]{400,413,429,500,503}){

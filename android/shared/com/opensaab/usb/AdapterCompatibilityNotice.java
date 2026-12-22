@@ -24,7 +24,7 @@ public final class AdapterCompatibilityNotice {
         try {
             JSONObject j=FirmwareStore.json(file).getJSONObject("compatibility_guidance");
             String code=j.getString("code"),title=j.getString("title"),message=j.getString("message"),url=j.getString("url");
-            if(!Arrays.asList("older_pro_firmware","model_not_validated","identity_not_validated","firmware_not_validated","identity_unknown").contains(code))return null;
+            if(!Arrays.asList("older_pro_firmware","model_not_validated","identity_not_validated","firmware_not_validated","identity_unknown","swcan_not_supported").contains(code))return null;
             if(title.isEmpty()||title.length()>80||message.isEmpty()||message.length()>1800||!Arrays.asList(INFO,PRO).contains(url))return null;
             // Historical formatter output may point straight to a firmware package.
             if(PRO.equals(url)){

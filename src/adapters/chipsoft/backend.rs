@@ -177,12 +177,15 @@ impl Bridge {
             let mut rx_count = 0u64;
             let mut diagnostics = crate::adapter_diagnostics::Recorder::new(&diagnostics_dir,"chipsoft",if direct_serial {"usb_cdc"} else {"android_usb"});
             let operation = (|| -> Result<(), String> {
-                super::identity::open_channels(&mut c, &mut opened, |payload, accepted| {
+                if let Err(failure) = super::identity::open_channels_detailed(&mut c, &mut opened, |payload, accepted| {
                     diagnostics.chipsoft_reply(payload, accepted);
                     if accepted {
                         diagnostics.stage("channel_open");
                     }
-                })?;
+                }) {
+                    diagnostics.adapter_error(failure.step, failure.opcode, failure.protocol, failure.status);
+                    return Err(failure.message);
+                }
                 diagnostics.ready();
                 ready.try_send(()).map_err(|_| "Native startup cancelled")?;
                 while !cancelled.load(Ordering::Relaxed) {
@@ -278,22 +281,42 @@ impl Bridge {
             })();
             let mut clean = true;
             for i in (0..2).rev() {
-                if opened[i] && c.checked(&command(5, words(&[PROTOCOLS[i]]))).is_err() {
-                    clean = false;
+                if opened[i] {
+                    let step = if PROTOCOLS[i] == 0x8008 { "disconnect_swcan" } else { "disconnect_hscan" };
+                    match c.checked_detailed(&command(5, words(&[PROTOCOLS[i]]))) {
+                        Ok(_) => diagnostics.cleanup_step(step, true, None),
+                        Err(crate::chipsoft_channel::CheckedError::Status { status, .. }) => {
+                            clean = false;
+                            diagnostics.cleanup_step(step, false, Some(status));
+                        }
+                        Err(crate::chipsoft_channel::CheckedError::Transport(_)) => {
+                            clean = false;
+                            diagnostics.cleanup_step(step, false, None);
+                        }
+                    }
                 }
             }
-            if c.checked(&command(0x20, vec![])).is_err() {
-                clean = false;
+            match c.checked_detailed(&command(0x20, vec![])) {
+                Ok(_) => diagnostics.cleanup_step("close_device", true, None),
+                Err(crate::chipsoft_channel::CheckedError::Status { status, .. }) => {
+                    clean = false;
+                    diagnostics.cleanup_step("close_device", false, Some(status));
+                }
+                Err(crate::chipsoft_channel::CheckedError::Transport(_)) => {
+                    clean = false;
+                    diagnostics.cleanup_step("close_device", false, None);
+                }
             }
-            if c.transport
+            let host_quit_ok = c.transport
                 .command(if clean { "QUIT" } else { "ABORT" })
                 .as_deref()
-                != Ok("CLOSED")
-            {
+                == Ok("CLOSED");
+            diagnostics.cleanup_step("host_quit", host_quit_ok, None);
+            if !host_quit_ok {
                 clean = false;
             }
             diagnostics.finish(operation.is_err(),clean,if direct_serial {None} else {Some(clean)});
-            println!("NATIVE_USB_CLOSED adapter=chipsoft cleanup_ok={clean} rx={rx_count}");
+            println!("NATIVE_USB_CLOSED adapter=chipsoft cleanup_ok={clean} opened_hs={} opened_sw={} rx={rx_count}", opened[0], opened[1]);
             if let Err(e) = operation {
                 let _ = failed.try_send(e);
             } else if !clean {

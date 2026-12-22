@@ -89,7 +89,7 @@ fn run() -> Result<(), String> {
     let mut empty_statuses = 0;
     let mut channel_cleanup = true;
     if receive && operation.is_ok() {
-        use tech2_emu::chipsoft_channel::{command, decode_read, setup, words, Client, PROTOCOLS};
+        use tech2_emu::chipsoft_channel::{command, decode_read, setup, words, CheckedError, Client, PROTOCOLS};
         let mut c = Client::new(usb);
         let mut opened = [false; 2];
         let channel_result = (|| -> Result<(), String> {
@@ -99,9 +99,26 @@ fn run() -> Result<(), String> {
                 .take(if vin_check || dtc_read { 1 } else { 2 })
                 .enumerate()
             {
-                opened[i] = true;
-                for f in setup(*protocol)? {
-                    let r = c.checked(&f)?;
+                for (step_idx, f) in setup(*protocol)?.into_iter().enumerate() {
+                    let r = match c.checked_detailed(&f) {
+                        Ok(r) => {
+                            if step_idx == 0 {
+                                opened[i] = true;
+                            }
+                            r
+                        }
+                        Err(CheckedError::Status { opcode, status }) => {
+                            return Err(format!(
+                                "Chipsoft opcode={opcode:04X} status={status:04X} protocol={protocol:04X}"
+                            ));
+                        }
+                        Err(CheckedError::Transport(err)) => {
+                            if step_idx == 0 {
+                                opened[i] = true;
+                            }
+                            return Err(err);
+                        }
+                    };
                     println!(
                         "CHANNEL_REPLY protocol={protocol:04X} opcode={:04X} payload={:02X?}",
                         r.opcode, r.payload

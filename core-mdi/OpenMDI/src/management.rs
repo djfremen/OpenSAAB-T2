@@ -311,12 +311,35 @@ impl Drop for Socket {
     }
 }
 
+pub const TESTED_PDU_VERSION: &str = "2.5.33.154";
+
+fn valid_pdu_version(version: &str) -> bool {
+    let parts: Vec<&str> = version.split('.').collect();
+    (2..=4).contains(&parts.len())
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn validate_pdu_entry(pdu: &Value) -> Result<(&str, bool), String> {
+    if pdu["kind"] != "application" {
+        return Err("Unqualified PDU profile".into());
+    }
+    let version = pdu["version"]
+        .as_str()
+        .filter(|v| valid_pdu_version(v))
+        .ok_or_else(|| "Unqualified PDU profile".to_string())?;
+    Ok((version, version == TESTED_PDU_VERSION))
+}
+
 /// Bounded standalone management experiment; mode is query, start, or reboot.
 /// It never loads diagnostic DLLs or sends an ECU request. No implicit command retry.
 pub fn attempt(ip: IpAddr, serial: u32, base_key: &[u8], mode: &str, instance: &str) -> Value {
     let started = Instant::now();
     let mut operations = Vec::new();
     let mut apps = Vec::new();
+    let mut pdu_version: Option<String> = None;
+    let mut pdu_version_verified: Option<bool> = None;
     let mut access = None;
     let mut owner = None;
     let mut released = false;
@@ -335,9 +358,9 @@ pub fn attempt(ip: IpAddr, serial: u32, base_key: &[u8], mode: &str, instance: &
             .iter()
             .find(|a| a["name"] == "PDU")
             .ok_or("PDU application absent")?;
-        if pdu["version"] != "2.5.33.154" || pdu["kind"] != "application" {
-            return Err("Unqualified PDU profile".into());
-        }
+        let (version, verified) = validate_pdu_entry(pdu)?;
+        pdu_version = Some(version.to_owned());
+        pdu_version_verified = Some(verified);
         if mode == "query" {
             return Ok(());
         }
@@ -393,6 +416,7 @@ pub fn attempt(ip: IpAddr, serial: u32, base_key: &[u8], mode: &str, instance: &
     drop(owner);
     json!({"schema":1,"mode":mode,"success":errors.is_empty(),"elapsed_ms":started.elapsed().as_millis(),
         "vendor_dll_loaded":false,"vehicle_requests":0,"operations":operations,"applications":apps,
+        "pdu_version":pdu_version,"pdu_version_verified":pdu_version_verified,
         "access_handle":access,"management_released":released,"sockets_closed":true,"acknowledged":acknowledged,
         "reboot_command_count":reboot_commands,"start_command_count":start_commands,"errors":errors})
 }
@@ -480,5 +504,19 @@ mod tests {
         for n in 0..28 {
             assert!(inventory_reply(&Record::new(0x842, vec![0; n])).is_err());
         }
+    }
+    #[test]
+    fn pdu_inventory_accepts_unverified_versions_and_rejects_malformed_entries() {
+        assert_eq!(
+            validate_pdu_entry(&json!({"name":"PDU","kind":"application","version":"2.5.33.154"})).unwrap(),
+            ("2.5.33.154", true)
+        );
+        assert_eq!(
+            validate_pdu_entry(&json!({"name":"PDU","kind":"application","version":"2.1.135.13"})).unwrap(),
+            ("2.1.135.13", false)
+        );
+        assert!(validate_pdu_entry(&json!({"name":"PDU","kind":"bootloader","version":"2.5.33.154"})).is_err());
+        assert!(validate_pdu_entry(&json!({"name":"PDU","kind":"application","version":"2.5.33.154 SN123"})).is_err());
+        assert!(validate_pdu_entry(&json!({"name":"PDU","kind":"application","version":""})).is_err());
     }
 }

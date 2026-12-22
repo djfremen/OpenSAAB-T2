@@ -51,6 +51,7 @@ public final class MdiUsbActivity extends Activity {
     private Button connect,cancel;
     private ConnectionAttempt attempt;
     private String observedPhase="";
+    private volatile String pduVersion="";
     private Runnable pendingTool;
     private final Runnable poll=new Runnable(){public void run(){observe();if(!closed)ui.postDelayed(this,500);}};
     private final BroadcastReceiver receiver=new BroadcastReceiver(){public void onReceive(Context c,Intent i){
@@ -91,6 +92,7 @@ public final class MdiUsbActivity extends Activity {
         authority=getIntent().getBooleanExtra("mdi_security_collect",false)?"seeds":"full";
         details=new LinearLayout(this);details.setOrientation(LinearLayout.VERTICAL);
         TextView description=new TextView(this);description.setText("Classic MDI · USB\nOriginal firmware owns diagnostic commands. Follow its physical ignition-key prompts.");details.addView(description);
+        details.addView(VinPrivacy.toggle(this));
         ignition=new IgnitionStatusView(this);details.addView(ignition);
         security=new SecurityAccessView(this,authority.equals("seeds"),()->nativeDirectory,()->running.get(),
             ()->stop("Closing firmware for security processing"),()->restart(true),()->restart(false));
@@ -156,7 +158,8 @@ public final class MdiUsbActivity extends Activity {
         // MDI has no read-only enforcement in this build, so every non-collection session is Full.
         if(authority.equals("seeds"))workspace.mode("SECURITY COLLECTION · MDI has no read-only guard",true);
         else workspace.mode(SessionModes.Mode.FULL,false,true);
-        workspace.summary(message+(auth==null?"":"\n"+auth.getText())+(identity==null?"\nVehicle access not verified":(running.get()&&!stopping?"\nVIN: ":"\nLast session VIN: ")+identity.vin+"\nVehicle access not verified"));
+        String pduLine=MdiSessionOutcome.pduNotice(pduVersion);
+        workspace.summary(message+(pduLine.isEmpty()?"":"\n"+pduLine)+(auth==null?"":"\n"+auth.getText())+(identity==null?"\nVehicle access not verified":(running.get()&&!stopping?"\nVIN: ":"\nLast session VIN: ")+identity.vin+"\nVehicle access not verified"));
         connect.setVisibility(running.get()||permissionPending?View.GONE:View.VISIBLE);
         cancel.setVisibility(running.get()||permissionPending?View.VISIBLE:View.GONE);
     }
@@ -211,6 +214,7 @@ public final class MdiUsbActivity extends Activity {
         }
         directory=null;
         nativeDirectory=null;
+        pduVersion="";
         running.set(true);stopping=false;detached=false;setMessage("Opening selected MDI USB adapter");
         final ConnectionAttempt session=attempt;
         new Thread(()->{
@@ -364,17 +368,23 @@ public final class MdiUsbActivity extends Activity {
             attempt.stage(ConnectionAttempt.Stage.TRANSPORT_START);track(UsbStartupTracking.Event.TRANSPORT_START,device);
             boolean capture=(getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0&&getIntent().getBooleanExtra("mdi_capture",false);
             transportStarted=true;
-            int result=MdiNative.nativeRun(connection.getFileDescriptor(),directory.getAbsolutePath(),
-                new File(getApplicationInfo().nativeLibraryDir,"libtech2_mdi.so").getAbsolutePath(),sessionFirmware.getAbsolutePath(),authority,capture);
+            File mdiLog=new File(directory,"native-process-private.log");
+            VinPrivacy.watchLog(mdiLog);
+            int result;
+            try{
+                result=MdiNative.nativeRun(connection.getFileDescriptor(),directory.getAbsolutePath(),
+                    new File(getApplicationInfo().nativeLibraryDir,"libtech2_mdi.so").getAbsolutePath(),sessionFirmware.getAbsolutePath(),authority,capture);
+            }finally{VinPrivacy.unwatchLog(mdiLog);}
             carrierResult=result;
             JSONObject report=json(new File(directory,"result-private.json"),65536);
             transportClean=report.optBoolean("filter_disabled")&&report.optBoolean("halt_sent")&&report.optBoolean("USB_IN_cancel_reaped")&&report.optBoolean("discovery_multicast_left");
             JSONObject workflow=report.optJSONObject("workflow");JSONObject nativeResult=workflow==null?null:workflow.optJSONObject("native_firmware");
             MdiSessionOutcome outcome=new MdiSessionOutcome(result,nativeResult,workflow);nativeExit=outcome.exitCode;forcedNative=outcome.forced;executionFailed=outcome.failed;workflowSucceeded=!executionFailed;nativeLaunched=outcome.nativeLaunched;
+            if(!outcome.pduVersion.isEmpty())pduVersion=outcome.pduVersion;
             setup=workflow==null?"":workflow.optString("setup_needed");
             if(nativeResult!=null)transportClean&=nativeResult.optBoolean("transport_cleanup_ok");
             end=executionFailed?"MDI native session failed":stopping?(detached?"MDI USB disconnected during the session":"Stopped by operator"):!setup.isEmpty()?"MDI identified · setup needed":result==0?"MDI session ended":workflow!=null&&workflow.has("error")?workflow.optString("error"):"MDI connection or session failed";
-            if(!nativeLaunched&&executionFailed)end=MdiSessionOutcome.failureMessage(outcome.failureCategory,outcome.managementReason);
+            if(!nativeLaunched&&executionFailed)end=MdiSessionOutcome.failureMessage(outcome.failureCategory,outcome.managementReason,outcome.pduVersion);
         }catch(Throwable error){
             executionFailed=!stopping||detached||transportStarted;
             end=executionFailed?(error instanceof IOException?error.getMessage():"MDI connection failed"):"Stopped before MDI transport started";
@@ -453,8 +463,11 @@ public final class MdiUsbActivity extends Activity {
                 }
             }catch(Exception notReady){}}
             final VehicleIdentity vehicle=fresh;
+            final String observedPdu=phase.optString("pdu_version","");
             ui.post(()->{if(closed||directory!=run||!running.get()||stopping)return;
-                identity=vehicle;String state=phase.optString("state");
+                identity=vehicle;
+                if(observedPdu.matches("[0-9]{1,3}(?:\\.[0-9]{1,3}){1,3}"))pduVersion=observedPdu;
+                String state=phase.optString("state");
                 if(!state.equals(observedPhase)){observedPhase=state;if(!frameSeen)setMessage(phase.optString("message"));}
                 security.refresh();ignition.refresh(output,true);update();});
         }catch(Exception pending){}finally{observing.set(false);}});

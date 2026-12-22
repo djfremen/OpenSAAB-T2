@@ -28,7 +28,28 @@ impl Recorder {
     pub fn new(dir: &Path, family: &str, transport: &str) -> Self {
         Self { path: dir.join("adapter-diagnostics.json"), value: json!({"schema":1,"family":family,"transport":transport,
             "model":null,"firmware_version":null,"hardware_version":null,"driver_version":null,
-            "compatibility":"unknown","state":"initializing","stage":"identification","usb_release":"unknown","protocol_cleanup":"unknown"}) }
+            "compatibility":"unknown","state":"initializing","stage":"identification","usb_release":"unknown","protocol_cleanup":"unknown",
+            "failed_step":null,"failed_opcode":null,"failed_protocol":null,"failed_status":null,"cleanup_steps":[]}) }
+    }
+    pub fn adapter_error(&mut self, step: &str, opcode: Option<u16>, protocol: Option<u32>, status: Option<u16>) {
+        if ["get_info","identity","device_open","hscan_connect","hscan_setup","swcan_connect","swcan_setup","session_tx","session_rx"].contains(&step) {
+            self.value["failed_step"] = json!(step);
+        }
+        if let Some(op) = opcode { self.value["failed_opcode"] = json!(format!("0x{op:04X}")); }
+        if let Some(proto) = protocol { self.value["failed_protocol"] = json!(format!("0x{proto:04X}")); }
+        if let Some(st) = status { self.value["failed_status"] = json!(format!("0x{st:04X}")); }
+        self.save();
+    }
+    pub fn cleanup_step(&mut self, step: &str, ok: bool, status: Option<u16>) {
+        if !["disconnect_hscan","disconnect_swcan","close_device","host_quit"].contains(&step) { return; }
+        let entry = match status {
+            Some(st) => json!({"step": step, "ok": ok, "status": format!("0x{st:04X}")}),
+            None => json!({"step": step, "ok": ok}),
+        };
+        if let Some(arr) = self.value["cleanup_steps"].as_array_mut() {
+            if arr.len() < 8 { arr.push(entry); }
+        }
+        self.save();
     }
     pub fn chipsoft_reply(&mut self, bytes: &[u8], accepted: bool) {
         // Only model and version tokens survive; serials and arbitrary reply text never do.
@@ -78,7 +99,8 @@ pub fn snapshot(dir: &Path) -> Value {
     let mdi = read(dir,"mdi-outcome.json");
     let mut out = json!({"schema":1,"family":"unknown","model":null,"firmware_version":null,"hardware_version":null,"driver_version":null,
         "transport":"unknown","compatibility":"unknown","state":"unknown","stage":"unknown","usb_release":"unknown","protocol_cleanup":"unknown",
-        "app_version":null,"architecture":null,"build":null,"attempt_id":null,"session_mode":"unknown","last_operation":"unknown","failure_kind":"unknown","management_reason":null,"terminal_pc":null,"process_exit_code":null});
+        "app_version":null,"architecture":null,"build":null,"attempt_id":null,"session_mode":"unknown","last_operation":"unknown","failure_kind":"unknown","management_reason":null,"terminal_pc":null,"process_exit_code":null,
+        "failed_step":null,"failed_opcode":null,"failed_protocol":null,"failed_status":null});
     for (key, choices) in [
         ("family", &["chipsoft","nano","mdi","mongoose","obdlink","vlinker","offline","unknown"][..]),
         ("transport", &["android_usb","usb_cdc","j2534","bluetooth","offline","unknown"][..]),
@@ -103,9 +125,27 @@ pub fn snapshot(dir: &Path) -> Value {
     let report=read(dir,"report.json");
     if let Some(n)=report["pc"].as_u64().filter(|n|*n<=u32::MAX as u64) {out["terminal_pc"]=json!(n);}
     if let Some(n)=binding["cleanup"]["child_exit_code"].as_i64().or_else(||report["exit_code"].as_i64()).filter(|n|i32::try_from(*n).is_ok()) {out["process_exit_code"]=json!(n);}
+    if let Some(s)=label(&observed["failed_step"],&["get_info","identity","device_open","hscan_connect","hscan_setup","swcan_connect","swcan_setup","session_tx","session_rx"]) { out["failed_step"]=json!(s); }
+    for key in ["failed_opcode","failed_protocol","failed_status"] {
+        if let Some(s)=observed[key].as_str().filter(|s|s.starts_with("0x") && s.len()>=4 && s.len()<=10 && s[2..].bytes().all(|b|b.is_ascii_hexdigit())) { out[key]=json!(s); }
+    }
+    if let Some(steps)=observed["cleanup_steps"].as_array() {
+        let mut safe_steps=Vec::new();
+        for item in steps.iter().take(8) {
+            if let (Some(step), Some(ok)) = (label(&item["step"], &["disconnect_hscan","disconnect_swcan","close_device","host_quit"]), item["ok"].as_bool()) {
+                let mut entry = json!({"step": step, "ok": ok});
+                if let Some(st)=item["status"].as_str().filter(|s|s.starts_with("0x") && s.len()>=4 && s.len()<=10 && s[2..].bytes().all(|b|b.is_ascii_hexdigit())) {
+                    entry["status"]=json!(st);
+                }
+                safe_steps.push(entry);
+            }
+        }
+        if !safe_steps.is_empty() { out["cleanup_steps"]=json!(safe_steps); }
+    }
     let reason=startup["error"].as_str().or_else(||report["reason"].as_str()).unwrap_or("");
     if reason.contains("Chipsoft startup failed: invalid or unsupported adapter identity") {out["failure_kind"]=json!("adapter_startup_failed");}
     else if reason.contains("Unvalidated Chipsoft firmware version") {out["failure_kind"]=json!("adapter_firmware_not_validated");}
+    else if reason.contains("Chipsoft opcode=") {out["failure_kind"]=json!("adapter_status_error");}
     else if let Some(s)=binding["primary_reason"].as_str().filter(|s|["NONE","NO_ADAPTER","MULTIPLE_ADAPTERS","PERMISSION_DENIED","DISCONNECTED","TIMEOUT","IO_ERROR","PROTOCOL_OR_PROCESS_ERROR","VIN_UNAVAILABLE","CLEANUP_FAILED","USER_STOP","SETUP_REQUIRED"].contains(s)) {out["failure_kind"]=json!(s);}
     for key in ["usb_release","protocol_cleanup"] {if let Some(s)=label(&binding["cleanup"][key],&["succeeded","failed","not_attempted"]) {out[key]=json!(s);}}
     if binding["primary_reason"]!="NONE" && binding["primary_reason"]!="USER_STOP" && !binding["primary_reason"].is_null() && out["state"]=="unknown" {out["state"]=json!("session_failed");}
@@ -132,9 +172,15 @@ pub fn console(v: &Value) -> String {
     let s=|key:&str|v[key].as_str().unwrap_or("unavailable");
     let pc=v["terminal_pc"].as_u64().map(|n|format!("0x{n:08X}")).unwrap_or("unavailable".into());
     let exit=v["process_exit_code"].as_i64().map(|n|n.to_string()).unwrap_or("unavailable".into());
-    let failure = match v["management_reason"].as_str() {
-        Some(reason) => format!("{} ({reason})", s("failure_kind")),
-        None => s("failure_kind").to_string(),
+    let failure = match (v["management_reason"].as_str(), v["failed_step"].as_str()) {
+        (Some(reason), _) => format!("{} ({reason})", s("failure_kind")),
+        (None, Some(step)) => {
+            let op = v["failed_opcode"].as_str().unwrap_or("-");
+            let proto = v["failed_protocol"].as_str().unwrap_or("-");
+            let st = v["failed_status"].as_str().unwrap_or("-");
+            format!("{} ({step} opcode={op} protocol={proto} status={st})", s("failure_kind"))
+        }
+        (None, None) => s("failure_kind").to_string(),
     };
     let details = format!("CRASH DETAILS\n  App: OpenSAAB {} {} | build {}\n  Connection: {}\n  Adapter: {} | model {}\n  Firmware: {} | hardware {} | driver {}\n  Transport: {} | state {} | stage {}\n  Compatibility: {} | failure {}\n  Mode: {} | operation {}\n  Cleanup: USB {} | protocol {}\n  Terminal PC: {pc} | process exit {exit}",
         s("app_version"),s("architecture"),s("build"),s("attempt_id"),s("family"),s("model"),s("firmware_version"),s("hardware_version"),s("driver_version"),
@@ -195,6 +241,28 @@ mod tests {
         assert!(text.contains("failure mdi_management_bootstrap_failed (pdu_already_running)"));
         assert!(text.contains("Firmware: 2.5.33.154"));
         assert!(!text.contains("PRIVATE"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn swcan_connect_rejection_records_structured_error_and_guidance() {
+        let dir=std::env::temp_dir().join(format!("adapter-diagnostics-swcan-{}",std::process::id()));fs::create_dir_all(&dir).unwrap();
+        let mut r=Recorder::new(&dir,"chipsoft","android_usb");
+        r.chipsoft_reply(b"CHIPSOFT J2534 Pro v. 1.5.2",true);
+        r.stage("channel_open");
+        r.adapter_error("swcan_connect", Some(4), Some(0x8008), Some(0x0013));
+        r.cleanup_step("disconnect_hscan", true, None);
+        r.cleanup_step("close_device", true, None);
+        r.finish(true,true,Some(true));
+        let v=snapshot(&dir);
+        assert_eq!(v["failed_step"],"swcan_connect");
+        assert_eq!(v["failed_opcode"],"0x0004");
+        assert_eq!(v["failed_protocol"],"0x8008");
+        assert_eq!(v["failed_status"],"0x0013");
+        assert_eq!(v["protocol_cleanup"],"succeeded");
+        assert_eq!(v["compatibility_guidance"]["code"],"swcan_not_supported");
+        let text=console(&v);
+        assert!(text.contains("swcan_connect opcode=0x0004 protocol=0x8008 status=0x0013"));
+        assert!(text.contains("Chipsoft adapter rejected SW-CAN (I-bus)"));
         fs::remove_dir_all(dir).unwrap();
     }
 }

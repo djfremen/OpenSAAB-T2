@@ -679,16 +679,20 @@ fn run(
             };
             let management = openmdi::classic_mdi_bootstrap::attempt(ip, serial, action, &label);
             save(&worker_dir.join("management-private.json"), &management)?;
+            let pdu_ver = management["pdu_version"].as_str();
+            let pdu_verified = management["pdu_version_verified"].as_bool();
             if management["success"] != true {
                 return Ok(json!({"success":false,"management":management,"vehicle_requests":0}));
             }
             if worker_dir.join("session-stop").exists() {
                 return Err("Stopped before vehicle identification".into());
             }
-            phase(
+            phase_with_pdu(
                 &worker_dir,
                 "identifying",
                 "MDI connected · Reading a fresh vehicle VIN",
+                pdu_ver,
+                pdu_verified,
             )?;
             if matches!(mode, 1 | 3 | 4 | 5 | 6) {
                 let attempt = openmdi::client::read_vin(std::net::SocketAddr::new(ip, 10123));
@@ -697,10 +701,12 @@ fn run(
                     if worker_dir.join("session-stop").exists() {
                         return Err("Stopped before firmware launch".into());
                     }
-                    phase(
+                    phase_with_pdu(
                         &worker_dir,
                         "firmware",
                         "Vehicle identified · Starting original firmware",
+                        pdu_ver,
+                        pdu_verified,
                     )?;
                     let native = run_firmware(
                         &worker_dir,
@@ -968,10 +974,26 @@ fn join_discovery(iface: &mut Interface) -> Result<(), String> {
 }
 
 fn phase(directory: &Path, state: &str, message: &str) -> Result<(), String> {
+    phase_with_pdu(directory, state, message, None, None)
+}
+fn phase_with_pdu(
+    directory: &Path,
+    state: &str,
+    message: &str,
+    pdu_version: Option<&str>,
+    pdu_verified: Option<bool>,
+) -> Result<(), String> {
     let temporary = directory.join("session-state.tmp");
+    let mut body = json!({"state":state,"message":message});
+    if let Some(ver) = pdu_version {
+        body["pdu_version"] = json!(ver);
+    }
+    if let Some(verified) = pdu_verified {
+        body["pdu_version_verified"] = json!(verified);
+    }
     std::fs::write(
         &temporary,
-        serde_json::to_vec(&json!({"state":state,"message":message})).map_err(|e| e.to_string())?,
+        serde_json::to_vec(&body).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
     std::fs::rename(temporary, directory.join("session-state.json")).map_err(|e| e.to_string())
