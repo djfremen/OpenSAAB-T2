@@ -254,6 +254,11 @@ pub fn run_headless(
         match step_guest(cpu, bus, insns) {
             StepResult::Ok { .. } => {}
             res => {
+                if let Some(session) = &mut interactive {
+                    if session.try_recover_offline_assertion(cpu, bus, pc) {
+                        continue;
+                    }
+                }
                 let n = ring_i.min(64);
                 let start = ring_i - n;
                 let mut recent = Vec::with_capacity(n);

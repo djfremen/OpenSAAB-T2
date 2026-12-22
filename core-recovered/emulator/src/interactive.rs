@@ -239,6 +239,42 @@ impl<'a> Session<'a> {
         }
         Ok(Poll::Continue)
     }
+
+    /// In offline interactive mode only (never when live or when CANdi is attached/pending),
+    /// if the guest hits a firmware assertion halt (e.g. `evdtc.c:912` after offline comms
+    /// timeouts) and a pre-operation menu checkpoint exists, restore the prior menu cleanly
+    /// instead of crashing the offline session.
+    pub fn try_recover_offline_assertion(
+        &mut self,
+        cpu: &mut CpuCore,
+        bus: &mut Tech2Bus,
+        pc: u32,
+    ) -> bool {
+        if self.live
+            || bus.candi_link.is_some()
+            || bus.pending_candi.is_some()
+            || !bus.at_assertion_halt(pc)
+        {
+            return false;
+        }
+        let Some(saved) = self.checkpoint.take() else {
+            return false;
+        };
+        let detail = bus
+            .failure_reason
+            .take()
+            .unwrap_or_else(|| format!("guest assertion at {pc:#010x}"));
+        println!(
+            "SESSION: Offline vehicle operation unavailable ({detail}). Restored previous guest menu (offline recovery)."
+        );
+        saved.restore(cpu, bus);
+        self.waiting = None;
+        self.connection_wait = None;
+        self.screen.clear();
+        self.next_frame = Instant::now();
+        self.next = Instant::now();
+        true
+    }
 }
 
 #[cfg(test)]
@@ -312,5 +348,49 @@ mod tests {
         for text in ["0x20", "0xff", "0x10\n0x01", "", "shell", "16"] {
             assert!(parse(text).is_err(), "{text:?}");
         }
+    }
+
+    #[test]
+    fn offline_assertion_with_checkpoint_recovers_while_live_or_uncheckpointed_fails_closed() {
+        let dir = std::env::temp_dir().join(format!("opensaab-assert-rec-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let epilogue = [0x60, 0xfe, 0x4f, 0xef, 0x00, 0x20];
+        let mut bus = Tech2Bus::new(vec![0; 0x40000], vec![], crate::bus::ExecutionMode::Fidelity);
+        bus.flash[0x10cbe..0x10cc4].copy_from_slice(&epilogue);
+        let mut cpu = CpuCore::new();
+        cpu.pc = 0x1234;
+        let checkpoint = recovery::Checkpoint::capture(&cpu, &bus).unwrap();
+
+        // 1) Offline interactive with checkpoint: recovers cleanly to prior PC and increments counter.
+        let mut offline = Session::new(&dir, false);
+        offline.checkpoint = Some(checkpoint);
+        cpu.pc = 0x10cbe;
+        bus.failure_reason = Some("guest assertion at 0x00010cbe: evdtc.c | 912 | 1".into());
+        assert!(offline.try_recover_offline_assertion(&mut cpu, &mut bus, 0x10cbe));
+        assert_eq!(cpu.pc, 0x1234);
+        assert!(bus.failure_reason.is_none());
+        assert_eq!(bus.host_cancelled_operations, 1);
+
+        // 2) Offline interactive WITHOUT checkpoint: fails closed.
+        cpu.pc = 0x10cbe;
+        bus.failure_reason = Some("guest assertion at 0x00010cbe: evdtc.c | 912 | 1".into());
+        assert!(!offline.try_recover_offline_assertion(&mut cpu, &mut bus, 0x10cbe));
+        assert!(bus.failure_reason.is_some());
+
+        // 3) Live session WITH checkpoint: MUST fail closed (never hide vehicle faults).
+        let mut live = Session::new(&dir, true);
+        bus.failure_reason = None;
+        cpu.pc = 0x1234;
+        live.checkpoint = Some(recovery::Checkpoint::capture(&cpu, &bus).unwrap());
+        cpu.pc = 0x10cbe;
+        bus.failure_reason = Some("guest assertion at 0x00010cbe: evdtc.c | 912 | 1".into());
+        assert!(!live.try_recover_offline_assertion(&mut cpu, &mut bus, 0x10cbe));
+        assert!(bus.failure_reason.is_some());
+
+        // 4) Non-assertion fault PC even offline with checkpoint: MUST fail closed.
+        offline.checkpoint = Some(recovery::Checkpoint::capture(&cpu, &bus).unwrap());
+        assert!(!offline.try_recover_offline_assertion(&mut cpu, &mut bus, 0x0404));
+
+        fs::remove_dir_all(dir).unwrap();
     }
 }
