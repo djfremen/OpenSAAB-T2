@@ -65,6 +65,14 @@ class OverlayTests(unittest.TestCase):
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                 self.load(**{key: value})
 
+    def test_ch340_identity_and_pinning(self):
+        version = '0.3.0-dev.ch340.2'
+        self.assertEqual(self.load(version_name=version, version_code=300122), ARM64)
+        for extra in [dict(version_code=300121), dict(profile='headunit-arm32'), dict(release=True),
+                      dict(tech2_dev_library=None, tech2_dev_sha256=None)]:
+            with self.assertRaises(ValueError):
+                self.load(**{**dict(version_name=version, version_code=300122), **extra})
+
     def test_default_build_and_unpaired_development_version(self):
         disabled = dict(tech2_dev_library=None, tech2_dev_sha256=None)
         self.assertIsNone(self.load(**disabled, release=True, version_name='0.3.0-beta.1'))
@@ -100,7 +108,7 @@ class OverlayTests(unittest.TestCase):
         app = root.find('application')
         self.assertIn(dev.MAIN, [a.get(dev.ANDROID + 'name') for a in app.findall('activity')])
         self.assertEqual({p.get(dev.ANDROID + 'authorities') for p in app.findall('provider')},
-                         {dev.PACKAGE + '.support-reports', dev.PACKAGE + '.dtc-reports'})
+                         {dev.PACKAGE + '.support-reports', dev.PACKAGE + '.dtc-reports', dev.PACKAGE + '.test-videos'})
 
     @mock.patch('tech2_dev.subprocess.check_output')
     def test_apk_identity_checks(self, dump):
@@ -130,10 +138,16 @@ class OverlayTests(unittest.TestCase):
         native = {dev.LIBRARY: ARM64}
         verify(None, **ordinary)
         verify(PIN, **java, **native)
-        old = {'classes.dex': DEX.replace(b'Lcom/opensaab/usb/Tech2Home;', b''),
+        prior = DEX.replace(b'Lcom/opensaab/usb/Tech2Cable;', b'')
+        old = {'classes.dex': prior.replace(b'Lcom/opensaab/usb/Tech2Home;', b''),
                'assets/build.json': b'{"version_name":"0.3.0-dev.serial.10"}'}
         verify(PIN, **old, **native)
         old['assets/build.json'] = b'{"version_name":"0.3.0-dev.slim.1"}'
+        with self.assertRaises(ValueError):
+            verify(PIN, **old, **native)
+        old['classes.dex'] = prior
+        verify(PIN, **old, **native)
+        old['assets/build.json'] = b'{"version_name":"0.3.0-dev.ch340.1"}'
         with self.assertRaises(ValueError):
             verify(PIN, **old, **native)
         for pin, content in [(None, java), (None, native), (PIN, native),

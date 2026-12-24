@@ -17,7 +17,7 @@ final class Tech2Read {
     interface Progress { void update(int bytes, boolean fixture); }
     private static final byte[] EMPTY = new byte[0];
     final Route route;
-    final boolean keyspan;
+    final Tech2Cable adapter;
     private volatile boolean cancelled;
     boolean connectFirst; // Set before starting the worker. No pre-approval is carried into a connection.
     volatile boolean idleExpired;
@@ -38,19 +38,19 @@ final class Tech2Read {
     String digest;
     long observedAt;
 
-    Tech2Read(Route route, boolean keyspan) {
-        this(route, keyspan, MAX_IDLE_MS);
+    Tech2Read(Route route, Tech2Cable adapter) {
+        this(route, adapter, MAX_IDLE_MS);
     }
 
-    Tech2Read(Route route, boolean keyspan, long idleMs) {
+    Tech2Read(Route route, Tech2Cable adapter, long idleMs) {
         if (idleMs <= 0 || idleMs > MAX_IDLE_MS) throw new IllegalArgumentException("Invalid idle timeout");
         this.route = route;
-        this.keyspan = keyspan;
+        this.adapter = adapter;
         this.idleMs = idleMs;
         this.simulated = route == Route.SIM;
     }
 
-    String cable() { return keyspan ? "Keyspan USA-19HS" : "FTDI FT232R"; }
+    String cable() { return adapter.label; }
     String source() { return route.label + (route == Route.MAC && simulated ? " · SIMULATED" : "") + " · " + cable(); }
     boolean cancelled() { return cancelled; }
     synchronized void cancel() {
@@ -228,7 +228,7 @@ final class Tech2Read {
                 && (simulated || (staged != null && stagedStatus != null));
         if (staged != null) {
             if (accept) {
-                String name = route.name() + (keyspan ? "-keyspan-" : "-ftdi-") + observedAt + "-" + UUID.randomUUID() + ".bin";
+                String name = route.name() + "-" + adapter.name().toLowerCase(java.util.Locale.ROOT) + "-" + observedAt + "-" + UUID.randomUUID() + ".bin";
                 File dest = new File(staged.getParentFile(), name);
                 if (!staged.renameTo(dest)) {
                     error = "Save private read";

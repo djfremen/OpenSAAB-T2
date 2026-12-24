@@ -10,7 +10,7 @@ import tempfile
 # Build ephemeral stubs in a temporary directory. The host JVM has no Android driver.
 STUBS = {
 'UsbConstants': '''
-public final class UsbConstants { public static final int USB_ENDPOINT_XFER_BULK = 2; }
+public final class UsbConstants { public static final int USB_ENDPOINT_XFER_BULK = 2, USB_ENDPOINT_XFER_INT = 3; }
 ''',
 'UsbManager': '''
 public class UsbManager {
@@ -33,7 +33,7 @@ public class UsbManager {
 }
 ''',
 'UsbDevice': '''
-public final class UsbDevice {
+public class UsbDevice {
     public final boolean key;
     public final int id;
     public final UsbConfiguration cfg;
@@ -63,25 +63,27 @@ public final class UsbConfiguration {
 ''',
 'UsbInterface': '''
 public final class UsbInterface {
+    public int packet = 64;
     public int[] addresses;
     public UsbInterface(boolean key) { addresses = key ? new int[]{1,2,0x81,0x82} : new int[]{2,0x81}; }
     public int getId() { return 0; }
     public int getAlternateSetting() { return 0; }
     public int getEndpointCount() { return addresses.length; }
-    public UsbEndpoint getEndpoint(int index) { return new UsbEndpoint(addresses[index]); }
+    public UsbEndpoint getEndpoint(int index) { return new UsbEndpoint(addresses[index], packet); }
 }
 ''',
 'UsbEndpoint': '''
 public final class UsbEndpoint {
     private final int address;
-    public UsbEndpoint(int address) { this.address = address; }
-    public int getType() { return 2; }
+    private final int packet;
+    public UsbEndpoint(int address, int packet) { this.address = address; this.packet = packet; }
+    public int getType() { return address == 0x81 && packet == 32 ? 3 : 2; }
     public int getAddress() { return address; }
-    public int getMaxPacketSize() { return 64; }
+    public int getMaxPacketSize() { return packet; }
 }
 ''',
 'UsbDeviceConnection': '''
-public final class UsbDeviceConnection {
+public class UsbDeviceConnection {
     private final UsbDevice d;
     private final UsbManager manager;
     public final String test;
@@ -251,7 +253,7 @@ import java.util.List;
 import java.util.UUID;
 
 public final class DirectUsbTest {
-    private static final String VERSION = "0.3.0-dev.slim.1";
+    private static final String VERSION = "0.3.0-dev.ch340.2";
     private static int total;
     private static int captured;
     private static void check(boolean ok) { if (!ok) throw new AssertionError(); }
@@ -275,12 +277,12 @@ public final class DirectUsbTest {
             case "missing endpoint": d.cfg.intf.addresses = new int[]{2}; break;
             case "duplicate endpoint": d.cfg.intf.addresses = new int[]{2,0x81,0x81}; break;
         }
-        Tech2Read read = new Tech2Read(Tech2Read.Route.USB, key);
+        Tech2Read read = new Tech2Read(Tech2Read.Route.USB, key ? Tech2Cable.KEYSPAN : Tech2Cable.FTDI);
         m.cancel = read::cancel;
-        Tech2UsbPort port = new Tech2UsbPort(m, d, key, read);
-        if (!test.equals("idle")) read.trace.enable(VERSION, key);
+        Tech2UsbPort port = new Tech2UsbPort(m, d, read);
+        if (!test.equals("idle")) read.trace.enable(VERSION, read.adapter);
         boolean raw = !test.equals("idle") && !test.equals("card initial");
-        if (raw) read.exchange.enable(VERSION, key, read.trace.id());
+        if (raw) read.exchange.enable(VERSION, read.adapter, read.trace.id());
         check(read.exchange.enabled() == raw);
         if (test.equals("command gate")) {
             try {
@@ -406,7 +408,7 @@ public final class DirectUsbTest {
         check(MessageDigest.isEqual(hash.digest(), Arrays.copyOfRange(bytes,body,bytes.length)));
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes,0,body))) {
             check(in.readInt() == 0x4f535253 && in.readUnsignedByte() == 1);
-            check(in.readUnsignedByte() == (job.keyspan ? 1 : 0));
+            check(in.readUnsignedByte() == (job.adapter == Tech2Cable.KEYSPAN ? 1 : 0));
             long epoch = in.readLong();
             check(Math.abs(System.currentTimeMillis()-epoch) < 300_000);
             check(new UUID(in.readLong(),in.readLong()).toString().equals(job.trace.id()));
@@ -440,18 +442,18 @@ public final class DirectUsbTest {
     }
     private static void boundedExchange(File base) throws Exception {
         File root = new File(base,"exchange-test");
-        Tech2Read off = new Tech2Read(Tech2Read.Route.USB,false);
+        Tech2Read off = new Tech2Read(Tech2Read.Route.USB, Tech2Cable.FTDI);
         check(!off.exchange.enabled() && !off.exchange.save(root,off,false) && !root.exists());
-        off.trace.enable(VERSION,false);
-        off.exchange.enable(VERSION,false,"../invalid");
-        off.exchange.enable("PRIVATE",false,off.trace.id());
+        off.trace.enable(VERSION, Tech2Cable.FTDI);
+        off.exchange.enable(VERSION, Tech2Cable.FTDI,"../invalid");
+        off.exchange.enable("PRIVATE", Tech2Cable.FTDI,off.trace.id());
         check(!off.exchange.enabled());
         // Even a valid-looking capture must not persist under another route or attempt.
         for (Tech2Read.Route route : Tech2Read.Route.values()) {
-            Tech2Read job = new Tech2Read(route,false);
-            job.trace.enable(VERSION,false);
+            Tech2Read job = new Tech2Read(route, Tech2Cable.FTDI);
+            job.trace.enable(VERSION, Tech2Cable.FTDI);
             String id = route == Tech2Read.Route.USB ? UUID.randomUUID().toString() : job.trace.id();
-            job.exchange.enable(VERSION,false,id);
+            job.exchange.enable(VERSION, Tech2Cable.FTDI,id);
             reject(() -> job.exchange.save(root,job,false));
             check(!job.exchange.enabled() && !root.exists());
         }
@@ -462,9 +464,9 @@ public final class DirectUsbTest {
         packet[1] = 0x60;
         File[] saved = new File[7];
         for (int i=0; i<saved.length; i++) {
-            Tech2Read job = new Tech2Read(Tech2Read.Route.USB,false);
-            job.trace.enable(VERSION,false);
-            job.exchange.enable(VERSION,false,job.trace.id());
+            Tech2Read job = new Tech2Read(Tech2Read.Route.USB, Tech2Cable.FTDI);
+            job.trace.enable(VERSION, Tech2Cable.FTDI);
+            job.exchange.enable(VERSION, Tech2Cable.FTDI,job.trace.id());
             check(job.exchange.enabled());
             boolean large = i == saved.length - 1;
             int records = large ? 10000 : 1;
@@ -503,9 +505,9 @@ public final class DirectUsbTest {
         Tech2Exchange.clear(root);
         check(!dir.exists() || dir.list().length == 0);
         check(marker.exists() && snapshot.exists() && Tech2Trace.history(root).equals(timings));
-        Tech2Read blocked = new Tech2Read(Tech2Read.Route.USB,false);
-        blocked.trace.enable(VERSION,false);
-        blocked.exchange.enable(VERSION,false,blocked.trace.id());
+        Tech2Read blocked = new Tech2Read(Tech2Read.Route.USB, Tech2Cable.FTDI);
+        blocked.trace.enable(VERSION, Tech2Cable.FTDI);
+        blocked.exchange.enable(VERSION, Tech2Cable.FTDI,blocked.trace.id());
         reject(() -> blocked.exchange.save(snapshot,blocked,false));
         check(!blocked.exchange.enabled() && snapshot.length() == 0 && marker.exists());
         System.out.println("PASS exchange opt-in, bounds, retention, privacy, isolated deletion and storage failure");
@@ -520,9 +522,9 @@ public final class DirectUsbTest {
             UsbDevice d = new UsbDevice(false, 9);
             m.devices.put(d.getDeviceName(), d);
             m.link = new UsbDeviceConnection(d, m, test);
-            Tech2Read job = new Tech2Read(Tech2Read.Route.USB, false);
+            Tech2Read job = new Tech2Read(Tech2Read.Route.USB, Tech2Cable.FTDI);
             check(guard.arm());
-            job.run(new Tech2UsbPort(m,d,false,job), guard.root, (n, fixture) -> {
+            job.run(new Tech2UsbPort(m,d,job), guard.root, (n, fixture) -> {
                 check(!fixture && job.status == null);
                 if (test.equals("bad entry")) check(n == 0);
             });
@@ -548,13 +550,13 @@ public final class DirectUsbTest {
         manager.devices.put(device.getDeviceName(), device);
         boolean approve = action.equals("read");
         boolean expire = action.equals("expire");
-        Tech2Read job = new Tech2Read(Tech2Read.Route.USB, key, expire ? 50 : 60000);
+        Tech2Read job = new Tech2Read(Tech2Read.Route.USB, key ? Tech2Cable.KEYSPAN : Tech2Cable.FTDI, expire ? 50 : 60000);
         job.connectFirst = true;
         manager.cancel = job::cancel;
         File dir = new File(base, "manual-" + total);
         check(dir.mkdir());
         int[] prompts = {0};
-        job.run(new Tech2UsbPort(manager, device, key, job), dir, (n, fixture) -> {
+        job.run(new Tech2UsbPort(manager, device, job), dir, (n, fixture) -> {
             if (!job.waitingForRead()) return;
             prompts[0]++;
             check(!fixture && n == 0 && link.writes == 0 && manager.opens == 1);
@@ -571,12 +573,12 @@ public final class DirectUsbTest {
     }
     private static void boundedTrace(File base) throws Exception {
         File root = new File(base,"timing-test");
-        Tech2Read off = new Tech2Read(Tech2Read.Route.USB,false);
+        Tech2Read off = new Tech2Read(Tech2Read.Route.USB, Tech2Cable.FTDI);
         Tech2Trace.save(root, off, false);
         check(!root.exists());
         for (int i=0; i<7; i++) {
-            Tech2Read job = new Tech2Read(Tech2Read.Route.USB,false);
-            job.trace.enable(VERSION, false);
+            Tech2Read job = new Tech2Read(Tech2Read.Route.USB, Tech2Cable.FTDI);
+            job.trace.enable(VERSION, Tech2Cable.FTDI);
             job.trace.failure(new IOException("DO_NOT_EXPORT_PRIVATE_STRINGS"),0);
             for (int j=0; j<1500; j++) job.trace.event(Tech2Trace.Event.STATUS_ONLY,j);
             Tech2Trace.save(root,job,false);
@@ -641,8 +643,9 @@ def main():
             stubs.append(path)
         test = temp/'DirectUsbTest.java'
         test.write_text(TEST)
-        inputs = [src/('Tech2'+name+'.java') for name in ('UsbPort','Read','Port','Native','Status','Recovery','Trace','Exchange')]
+        inputs = [src/('Tech2'+name+'.java') for name in ('UsbPort','Cable','Simulation','MacPort','Read','Port','Native','Status','Recovery','Trace','Exchange')]
         inputs.append(Path(__file__).resolve().parents[1]/'tech2-read-host/Tech2StatusTest.java')
+        inputs.append(Path(__file__).with_name('Ch340UsbTest.java'))
         for p in [*inputs, args.host/'libopensaab_tech2_serial.dylib']:
             print(hashlib.sha256(p.read_bytes()).hexdigest(), p.name, flush=True)
         subprocess.run([java/'javac','--release','11','-Xlint:all','-Werror','-d',temp,*inputs,*stubs,test],
@@ -650,6 +653,8 @@ def main():
         subprocess.run([java/'java','-cp',temp,'com.opensaab.usb.Tech2StatusTest'],timeout=10,check=True)
         subprocess.run([java/'java','--enable-native-access=ALL-UNNAMED','-Djava.library.path='+str(args.host.resolve()),
                         '-cp',temp,'com.opensaab.usb.DirectUsbTest',temp],timeout=45,check=True)
+        subprocess.run([java/'java','--enable-native-access=ALL-UNNAMED','-Djava.library.path='+str(args.host.resolve()),
+                        '-cp',temp,'com.opensaab.usb.Ch340UsbTest',temp],timeout=30,check=True)
         if args.synthetic_dir:
             dest = args.synthetic_dir
             if (dest.is_symlink() or not dest.is_dir() or dest.stat().st_uid != os.getuid()

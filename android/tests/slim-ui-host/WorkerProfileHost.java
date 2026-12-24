@@ -23,6 +23,9 @@ public final class WorkerProfileHost {
         if (!("OpenSAAB " + VERSION + " Android (64-bit)").equals(title))
             throw new AssertionError("incorrect program title");
         verify(PACKAGE, VERSION, valid, true);
+        String ch340 = "0.3.0-dev.ch340.2";
+        verify(PACKAGE, ch340, valid.replace(VERSION, ch340), true);
+        verify(PACKAGE, ch340, valid, false);
         verify("com.opensaab.tech2", VERSION, valid, false);
         verify(PACKAGE, "0.3.0-dev.serial.10", valid, false);
         verify(PACKAGE, "0.3.0-dev.slim.2", valid, false);
@@ -34,6 +37,6 @@ public final class WorkerProfileHost {
         verify(PACKAGE, VERSION, valid.replace("libtech2_emu.so", "other.so"), false);
         metadata.remove("mx_worker");
         verify(PACKAGE, VERSION, metadata.toString(), false);
-        System.out.println("PASS packaged program title and 11 isolated worker selection cases");
+        System.out.println("PASS packaged program title and 13 isolated worker selection cases");
     }
 }

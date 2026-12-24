@@ -1,6 +1,20 @@
 {
   "schema_version": 1,
   "id": "opensaab-interface-1",
+  "physical_tech2_ch340": {
+    "version": "0.3.0-dev.ch340.2",
+    "label": "CH340 · Direct USB",
+    "targets": [
+      "android-arm64",
+      "macos-arm64"
+    ],
+    "entry": "Physical Tech 2",
+    "candidate": "1A86:7523, configuration 1, interface 0, bulk OUT 02 and IN 82, 32 bytes each.",
+    "consent": "Require one matching device, permission, explicit confirmation of an idle handheld and RS-232 cable, exclusive claim and revalidation. A USB ID cannot verify wiring or voltage levels.",
+    "scope": "Private read-only preview. 19200 8N1. No automatic fallback, FTDI retry, service access, card writes, reset or restore. Require a fresh selection after a device change.",
+    "setup": "Disable RTS/CTS before asserting DTR and RTS. Set short-packet bit above revision 27h. Force RX and TX enabled for 8N1 at 30h and newer. Preserve the older split line format.",
+    "result": "One entry, 18 validated reads, 714 bytes, warm exit acknowledgment and release. Confirm saved private bytes. Physical tests pending on each platform."
+  },
   "slim_development": {
     "version": "0.3.0-dev.slim.1",
     "targets": [

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Research-only physical Tech 2 serial companion. No USB driver or write workflow.
+//! Physical Tech 2 serial companion and cable profiles.
 //! Hosts own explicit cable selection, exclusive port ownership and physical close.
 //! No proprietary firmware, service credentials or vehicle fixtures are included.
 
 use std::fmt;
 
+pub mod ch340;
 pub mod keyspan_usa90;
 pub mod ssa_write;
 pub mod write_session;

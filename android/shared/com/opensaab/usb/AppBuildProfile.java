@@ -39,7 +39,7 @@ public final class AppBuildProfile {
     /** Only the pinned slim profile shares the byte-identical USB and MX+ worker. */
     public static String mxWorker(Context context) {
         if ("com.opensaab.tech2.serialdev".equals(context.getPackageName())
-                && installedVersion(context).matches("0\\.3\\.0-dev\\.(slim|writeback)\\.[1-9][0-9]?")) {
+                && installedVersion(context).matches("0\\.3\\.0-dev\\.(slim|writeback|ch340)\\.[1-9][0-9]?")) {
             try {
                 org.json.JSONObject build = buildMetadata(context);
                 if ("arm64-v8a".equals(build.optString("architecture"))

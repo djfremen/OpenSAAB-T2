@@ -1,6 +1,6 @@
 [package]
 name = "opensaab-tech2-serial"
-version = "0.3.0-dev.writeback.7"
+version = "0.3.0-dev.ch340.2"
 edition = "2021"
 license = "MPL-2.0"
 [lib]

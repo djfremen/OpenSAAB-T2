@@ -28,7 +28,7 @@ final class Tech2UsbPort implements Tech2Port {
     private static final long VERIFY_BEFORE_NS = 4_000_000_000L;
     private final UsbManager manager;
     private final UsbDevice selected;
-    private final boolean keyspan;
+    private final Tech2Cable adapter;
     private final boolean writeMode;
     private final BooleanSupplier cancelled;
     private final Tech2Trace trace;
@@ -36,25 +36,27 @@ final class Tech2UsbPort implements Tech2Port {
     private UsbDeviceConnection link;
     private UsbInterface intf;
     private UsbEndpoint tx, rx, control, status;
-    private boolean attempted, claimed, configuring, ready;
-    private int sent;
+    private boolean attempted, claimed, configuring, ready, ch340Lines;
+    private int sent, ch340RxSamples;
     private boolean silentEntry, statusOnly;
     private long entrySentNs;
 
-    Tech2UsbPort(UsbManager manager, UsbDevice device, boolean keyspan, Tech2Read job) {
-        this(manager, device, keyspan, false, job::cancelled, job.trace, job.exchange);
+    Tech2UsbPort(UsbManager manager, UsbDevice device, Tech2Read job) {
+        this(manager, device, job.adapter, false, job::cancelled, job.trace, job.exchange);
     }
 
-    static Tech2UsbPort forWrite(UsbManager manager, UsbDevice device, boolean keyspan,
+    static Tech2UsbPort forWrite(UsbManager manager, UsbDevice device, Tech2Cable adapter,
             BooleanSupplier cancelled, Tech2Trace trace, Tech2Exchange exchange) {
-        return new Tech2UsbPort(manager, device, keyspan, true, cancelled, trace, exchange);
+        return new Tech2UsbPort(manager, device, adapter, true, cancelled, trace, exchange);
     }
 
-    private Tech2UsbPort(UsbManager manager, UsbDevice device, boolean keyspan, boolean writeMode,
+    private Tech2UsbPort(UsbManager manager, UsbDevice device, Tech2Cable adapter, boolean writeMode,
             BooleanSupplier cancelled, Tech2Trace trace, Tech2Exchange exchange) {
+        if (writeMode && !adapter.writable)
+            throw new IllegalArgumentException("This adapter supports reads only");
         this.manager = manager;
         this.selected = device;
-        this.keyspan = keyspan;
+        this.adapter = adapter;
         this.writeMode = writeMode;
         this.cancelled = cancelled == null ? () -> false : cancelled;
         this.trace = trace;
@@ -83,13 +85,11 @@ final class Tech2UsbPort implements Tech2Port {
     }
 
     /** Descriptor inventory only. The activity owns permission and explicit consent. */
-    static UsbDevice select(UsbManager manager, boolean keyspan) throws IOException {
+    static UsbDevice select(UsbManager manager, Tech2Cable adapter) throws IOException {
         require(manager != null, "USB host unavailable");
         UsbDevice found = null;
-        int vendor = keyspan ? 0x06cd : 0x0403;
-        int product = keyspan ? 0x0121 : 0x6001;
         for (UsbDevice device : manager.getDeviceList().values()) {
-            if (device.getVendorId() != vendor || device.getProductId() != product) continue;
+            if (device.getVendorId() != adapter.vendor || device.getProductId() != adapter.product) continue;
             require(found == null, "Connect just one matching cable");
             found = device;
         }
@@ -98,11 +98,8 @@ final class Tech2UsbPort implements Tech2Port {
     }
 
     private UsbDevice current() throws IOException {
-        UsbDevice attached = select(manager, keyspan);
-        require(selected != null && selected.getDeviceName().equals(attached.getDeviceName())
-                && selected.getDeviceId() == attached.getDeviceId()
-                && selected.getVendorId() == attached.getVendorId()
-                && selected.getProductId() == attached.getProductId(), "USB selection changed");
+        UsbDevice attached = select(manager, adapter);
+        require(sameDevice(selected, attached), "USB selection changed");
         require(manager.hasPermission(attached), "USB permission required");
         return attached;
     }
@@ -124,7 +121,7 @@ final class Tech2UsbPort implements Tech2Port {
         UsbConfiguration cfg = null;
         for (int i = 0; i < device.getConfigurationCount(); i++) {
             UsbConfiguration candidate = device.getConfiguration(i);
-            if (candidate.getId() == (keyspan ? 2 : 1)) {
+            if (candidate.getId() == (adapter == Tech2Cable.KEYSPAN ? 2 : 1)) {
                 require(cfg == null, "Ambiguous USB configuration");
                 cfg = candidate;
             }
@@ -132,10 +129,23 @@ final class Tech2UsbPort implements Tech2Port {
         require(cfg != null && cfg.getInterfaceCount() == 1, "Missing USB configuration");
         intf = cfg.getInterface(0);
         require(intf.getId() == 0 && intf.getAlternateSetting() == 0, "Unexpected USB interface");
-        rx = bulk(0x81);
-        tx = bulk(keyspan ? 0x01 : 0x02);
-        require(rx.getMaxPacketSize() == PACKET, "Unexpected USB receive packet size");
-        if (keyspan) {
+        rx = bulk(adapter == Tech2Cable.CH340 ? 0x82 : 0x81);
+        tx = bulk(adapter == Tech2Cable.KEYSPAN ? 0x01 : 0x02);
+        if (adapter == Tech2Cable.CH340) {
+            // Both bulk pipes must match the old driver's UART descriptors.
+            // An optional interrupt IN endpoint reports modem state only.
+            require(rx.getMaxPacketSize() == 32 && tx.getMaxPacketSize() == 32,
+                    "Unexpected CH340 bulk packet size");
+            require(intf.getEndpointCount() == 2 || intf.getEndpointCount() == 3,
+                    "Unexpected CH340 interface");
+            for (int i = 0; i < intf.getEndpointCount(); i++) {
+                UsbEndpoint ep = intf.getEndpoint(i);
+                if (ep.getAddress() == 0x02 || ep.getAddress() == 0x82) continue;
+                require(ep.getType() == UsbConstants.USB_ENDPOINT_XFER_INT
+                        && (ep.getAddress() & 0x80) != 0, "Unexpected CH340 status endpoint");
+            }
+        } else require(rx.getMaxPacketSize() == PACKET, "Unexpected USB receive packet size");
+        if (adapter == Tech2Cable.KEYSPAN) {
             control = bulk(0x02);
             status = bulk(0x82);
         }
@@ -175,7 +185,7 @@ final class Tech2UsbPort implements Tech2Port {
         if (trace != null) trace.event(Tech2Trace.Event.CLAIM, 1);
         current();
         configuring = true;
-        if (keyspan) {
+        if (adapter == Tech2Cable.KEYSPAN) {
             keyspanControl(true);
             // The optional status notification is separate from UART data on 0x81.
             byte[] notice = new byte[PACKET];
@@ -184,6 +194,8 @@ final class Tech2UsbPort implements Tech2Port {
                 require(n >= 14 && (notice[6] | notice[7] | notice[8] | notice[9]) == 0,
                         "Keyspan status error");
             }
+        } else if (adapter == Tech2Cable.CH340) {
+            configureCh340();
         } else {
             ftdi(0, 0, 1);       // Reset
             ftdi(3, 0x809c, 0);  // 19200 baud
@@ -196,6 +208,44 @@ final class Tech2UsbPort implements Tech2Port {
         }
         current();
         ready = true;
+    }
+
+    /** The shared profile validates each prior result and supplies the next setup packet. */
+    private void configureCh340() throws IOException {
+        byte[] transcript = EMPTY;
+        while (true) {
+            current();
+            if (cancelled.getAsBoolean()) throw new InterruptedIOException();
+            byte[] setup = Tech2Native.step(9, transcript, 0);
+            if (setup.length == 0) return;
+            byte[] result = ch340Control(setup);
+            int offset = transcript.length;
+            require(offset + result.length + 1 <= PACKET, "CH340 setup too long");
+            transcript = Arrays.copyOf(transcript, offset + result.length + 1);
+            transcript[offset] = (byte)result.length;
+            System.arraycopy(result, 0, transcript, offset + 1, result.length);
+        }
+    }
+
+    private byte[] ch340Control(byte[] setup) throws IOException {
+        require(setup.length == 7, "Invalid CH340 setup");
+        int type = setup[0] & 255, request = setup[1] & 255, length = setup[6] & 255;
+        require(type == 0x40 && length == 0 || type == 0xc0 && length > 0 && length <= 7,
+                "Invalid CH340 control length");
+        byte[] data = length == 0 ? null : new byte[length];
+        if (request == 0xa4) ch340Lines = true;
+        int n = link.controlTransfer(type, request, word(setup, 2), word(setup, 4), data, length, TRANSFER_MS);
+        require(n == length || (type == 0xc0 && request == 0x5f && n > 0 && n < length),
+                "CH340 control transfer failed");
+        if (trace != null) {
+            if (request == 0x5f && n > 0)
+                trace.event(Tech2Trace.Event.CH340_REVISION, data[0] & 255);
+            else if (request == 0x95 && word(setup, 2) == 0x2518 && n == 2)
+                trace.event(Tech2Trace.Event.CH340_INITIAL_LINE, data[0] & 255);
+            else if (request == 0x9a && word(setup, 2) == 0x2727 && word(setup, 4) == 0)
+                trace.event(Tech2Trace.Event.CH340_FLOW_OFF, 0);
+        }
+        return n == 0 ? EMPTY : Arrays.copyOf(data, n);
     }
 
     private void keyspanControl(boolean open) throws IOException {
@@ -264,7 +314,7 @@ final class Tech2UsbPort implements Tech2Port {
         require(ready && allowed(data), "Unexpected serial request");
         transmit(data, false);
         sent++;
-        if (sent == 1 && !keyspan && Arrays.equals(data, ENTER)) {
+        if (sent == 1 && adapter == Tech2Cable.FTDI && Arrays.equals(data, ENTER)) {
             entrySentNs = System.nanoTime();
             silentEntry = true;
         } else {
@@ -304,9 +354,9 @@ final class Tech2UsbPort implements Tech2Port {
 
     @Override public byte[] receive() throws IOException {
         require(ready && sent > 0, "No pending USB read");
-        byte[] packet = new byte[PACKET];
+        byte[] packet = new byte[rx.getMaxPacketSize()];
         int n = -1;
-        try { n = link.bulkTransfer(rx, packet, PACKET, writeMode ? WRITE_RX_MS : READ_RX_MS); }
+        try { n = link.bulkTransfer(rx, packet, packet.length, writeMode ? WRITE_RX_MS : READ_RX_MS); }
         finally { if (exchange != null) exchange.rx(packet, n); }
         current();
         // A negative result may also mean USB failure. Only a decoded FTDI
@@ -316,11 +366,17 @@ final class Tech2UsbPort implements Tech2Port {
             if (trace != null) trace.receive(n, 0);
             return EMPTY;
         }
-        require(n <= PACKET, "Oversized USB packet");
-        byte[] bytes = Tech2Native.step(keyspan ? 6 : 7, Arrays.copyOf(packet, n), 0);
+        require(n <= packet.length, "Oversized USB packet");
+        byte[] bytes = Tech2Native.step(adapter.decodeOp, Arrays.copyOf(packet, n), 0);
         require(bytes != null, "USB decoding failed");
-        if (trace != null) trace.receive(n, bytes.length);
-        statusOnly = !keyspan && n == 2 && bytes.length == 0;
+        if (trace != null) {
+            if (adapter == Tech2Cable.CH340 && ch340RxSamples < 3) {
+                trace.event(Tech2Trace.Event.CH340_RX_LENGTH, n);
+                ch340RxSamples++;
+            }
+            trace.receive(n, bytes.length);
+        }
+        statusOnly = adapter == Tech2Cable.FTDI && n == 2 && bytes.length == 0;
         if (bytes.length != 0) silentEntry = false;
         return bytes;
     }
@@ -332,8 +388,10 @@ final class Tech2UsbPort implements Tech2Port {
         UsbDeviceConnection connection = link;
         try {
             if (configuring) {
-                if (keyspan) keyspanControl(false);
-                else ftdi(1, 0x300, 1); // Deassert DTR and RTS
+                if (adapter == Tech2Cable.KEYSPAN) keyspanControl(false);
+                else if (adapter == Tech2Cable.CH340) {
+                    if (ch340Lines) ch340Control(Tech2Native.step(10, EMPTY, 0));
+                } else ftdi(1, 0x300, 1); // Deassert DTR and RTS
             }
         } finally {
             link = null;

@@ -95,6 +95,7 @@ def main():
             "utc": datetime.now(timezone.utc).isoformat(),
             "capabilities": [
                 "FTDI FT232R packet decoder",
+                "CH340 1A86:7523 setup and raw UART, Physical Tech 2 reads only, hardware pending",
                 "Keyspan USA-19HS control and packet decoder",
                 "714-byte read with explicit warm exit acknowledgment",
                 "Canonical VerifiedWriteSession (wrong-card sector-7 gate, buffered 0x87/0x88 erase polling, 0x2E02CA prepare, 714/714 readback before warm exit, in-session and post-crash restore)",

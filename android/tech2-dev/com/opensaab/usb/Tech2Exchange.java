@@ -32,15 +32,15 @@ final class Tech2Exchange {
     private int records;
     private boolean truncated;
 
-    void enable(String version, boolean keyspan, String attemptId) {
+    void enable(String version, Tech2Cable adapter, String attemptId) {
         if (id != null || attemptId == null || !attemptId.matches(UUID_PATTERN)
-                || version == null || !version.matches("0\\.3\\.0-dev\\.(?:serial\\.(?:[89]|10)|(?:slim|writeback)\\.[1-9][0-9]?)|0\\.[3-9]\\.\\d+(?:-beta\\.[1-9][0-9]?)?")) return;
+                || version == null || !version.matches("0\\.3\\.0-dev\\.(?:serial\\.(?:[89]|10)|(?:slim|writeback|ch340)\\.[1-9][0-9]?)|0\\.[3-9]\\.\\d+(?:-beta\\.[1-9][0-9]?)?")) return;
         UUID uuid = UUID.fromString(attemptId);
         byte[] token = version.getBytes(StandardCharsets.US_ASCII);
         id = attemptId;
         data = ByteBuffer.allocate(LIMIT);
         start = System.nanoTime();
-        data.putInt(MAGIC).put((byte)1).put((byte)(keyspan ? 1 : 0));
+        data.putInt(MAGIC).put((byte)1).put((byte)adapter.recordingId);
         data.putLong(System.currentTimeMillis()).putLong(uuid.getMostSignificantBits())
             .putLong(uuid.getLeastSignificantBits()).put((byte)token.length).put(token);
     }
@@ -150,21 +150,21 @@ final class Tech2Exchange {
                     Arrays.copyOfRange(bytes, end, bytes.length))) throw new IOException();
             ByteBuffer b = ByteBuffer.wrap(bytes);
             if (b.getInt() != MAGIC || b.get() != 1) throw new IOException();
-            int profile = b.get() & 255;
+            Tech2Cable profile = Tech2Cable.recorded(b.get() & 255);
             long when = b.getLong();
             String ref = new UUID(b.getLong(), b.getLong()).toString();
-            if (profile > 1 || !f.getName().equals(ref + ".osrs")) throw new IOException();
+            if (profile == null || !f.getName().equals(ref + ".osrs")) throw new IOException();
             int len = b.get() & 255;
             if (b.position() + len > end - TRAILER) throw new IOException();
             String version = new String(bytes, b.position(), len, StandardCharsets.US_ASCII);
-            if (!version.matches("0\\.3\\.0-dev\\.(?:serial\\.(?:[1-9]|10)|(?:slim|writeback)\\.[1-9][0-9]?)|0\\.[3-9]\\.\\d+(?:-beta\\.[1-9][0-9]?)?")) throw new IOException();
+            if (!version.matches("0\\.3\\.0-dev\\.(?:serial\\.(?:[1-9]|10)|(?:slim|writeback|ch340)\\.[1-9][0-9]?)|0\\.[3-9]\\.\\d+(?:-beta\\.[1-9][0-9]?)?")) throw new IOException();
             b.position(end - TRAILER);
             if (b.get() != 0) throw new IOException();
             long micros = b.getLong();
             int flags = b.get() & 255, count = b.getShort() & 65535, total = b.getInt();
             if (micros < 0 || count > 714 || total < 0 || total > LIMIT / RECORD) throw new IOException();
             return Instant.ofEpochMilli(when).toString() + " · " + ref.substring(0,8) + "\n"
-                    + (profile == 0 ? "FTDI" : "Keyspan") + " · " + version + "\n"
+                    + profile.shortName + " · " + version + "\n"
                     + total + " transfers · " + count + "/714 validated\n"
                     + ((flags & 16) != 0 ? "Recording truncated" : (flags & 1) != 0 ? "Cancelled" :
                        (flags & 8) != 0 ? "Read saved" : "Read incomplete")

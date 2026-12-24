@@ -61,18 +61,18 @@ public final class Tech2ReadHost {
         }
     }
 
-    private static void checkImage(boolean keyspan, File store, Tech2Simulation.Image image,
+    private static void checkImage(Tech2Cable cable, File store, Tech2Simulation.Image image,
                                    String expected) throws Exception {
-        Tech2Simulation port = new Tech2Simulation(keyspan, image);
+        Tech2Simulation port = new Tech2Simulation(cable, image);
         image.clear();
         image.clear();
         try {
-            new Tech2Simulation(keyspan, image).close();
+            new Tech2Simulation(cable, image).close();
             throw new AssertionError("reused a cleared image");
         } catch (IllegalStateException cleared) {
             // A previously started read must retain only its own snapshot.
         }
-        Tech2Read job = new Tech2Read(Tech2Read.Route.SIM, keyspan);
+        Tech2Read job = new Tech2Read(Tech2Read.Route.SIM, cable);
         Tech2Console console = new Tech2Console();
         job.trace.monitor = console::event;
         job.run(port, store, (n, fixture) -> {
@@ -91,7 +91,7 @@ public final class Tech2ReadHost {
         port.close(); // A second close after the reader releases the port must be safe.
     }
 
-    private static void checkInjectionAndReset(boolean keyspan, File store, String initial) throws Exception {
+    private static void checkInjectionAndReset(Tech2Cable cable, File store, String initial) throws Exception {
         byte[] input = new byte[714];
         for (int i = 0; i < input.length; i++) input[i] = (byte)(i * 7 + i / 256 + 51);
         String expected = digest(input);
@@ -102,19 +102,19 @@ public final class Tech2ReadHost {
             check(!in.closed, "closed caller's image stream");
         }
         Arrays.fill(input, (byte)0);
-        checkImage(keyspan, store, image, expected);
-        checkImage(keyspan, store, Tech2Simulation.Image.initial(), initial);
+        checkImage(cable, store, image, expected);
+        checkImage(cable, store, Tech2Simulation.Image.initial(), initial);
     }
 
-    private static void checkGate(Gate gate, boolean keyspan, File store, String expected) throws Exception {
+    private static void checkGate(Gate gate, Tech2Cable cable, File store, String expected) throws Exception {
         Tech2Read job = gate == Gate.EXPIRE
-                ? new Tech2Read(Tech2Read.Route.SIM, keyspan, 50)
-                : new Tech2Read(Tech2Read.Route.SIM, keyspan);
+                ? new Tech2Read(Tech2Read.Route.SIM, cable, 50)
+                : new Tech2Read(Tech2Read.Route.SIM, cable);
         job.connectFirst = true;
         check(!job.waitingForRead() && !job.allowRead(), "accepted consent before opening");
         CountDownLatch connected = new CountDownLatch(1);
         FutureTask<Void> task = new FutureTask<>(() -> {
-            job.run(new Tech2Simulation(keyspan), store, (n, fixture) -> {
+            job.run(new Tech2Simulation(cable), store, (n, fixture) -> {
                 if (connected.getCount() > 0) {
                     check(fixture && n == 0 && job.waitingForRead() && !job.sent, "missing idle phase");
                     connected.countDown();
@@ -163,15 +163,15 @@ public final class Tech2ReadHost {
                 ? new Tech2Read.Route[]{Tech2Read.Route.SIM}
                 : new Tech2Read.Route[]{Tech2Read.Route.SIM, Tech2Read.Route.MAC};
         for (Tech2Read.Route route : routes) {
-            for (boolean keyspan : new boolean[]{false, true}) {
+            for (Tech2Cable cable : new Tech2Cable[]{Tech2Cable.FTDI, Tech2Cable.KEYSPAN}) {
                 for (Test test : Test.values()) {
                     if (route == Tech2Read.Route.MAC) {
                         System.out.println("WAIT_FIXTURE");
                         check("READY".equals(owner.readLine()), "fixture unavailable");
                     }
-                    Tech2Read job = new Tech2Read(route, keyspan);
+                    Tech2Read job = new Tech2Read(route, cable);
                     Tech2Port port = route == Tech2Read.Route.MAC
-                        ? new Tech2MacPort(false, keyspan) : new Tech2Simulation(keyspan);
+                        ? new Tech2MacPort(false, cable) : new Tech2Simulation(cable);
                     List<Integer> progress = new ArrayList<>();
                     job.run(port, store, (n, fixture) -> {
                         check(fixture, "progress not marked synthetic");
@@ -203,14 +203,14 @@ public final class Tech2ReadHost {
                     check(job.status == null, "synthetic card classification");
                     check(deliver ? expected.equals(job.digest) : job.digest == null, "stale digest");
                     check(!store.exists(), "persisted after delivery");
-                    System.out.println("PASS " + route + " " + (keyspan ? "KEYSPAN" : "FTDI") + " " + test);
+                    System.out.println("PASS " + route + " " + cable.name() + " " + test);
                 }
                 if (simulationOnly) {
-                    checkInjectionAndReset(keyspan, store, expected);
-                    System.out.println("PASS SIM " + (keyspan ? "KEYSPAN" : "FTDI") + " INJECT_AND_RESET");
+                    checkInjectionAndReset(cable, store, expected);
+                    System.out.println("PASS SIM " + cable.name() + " INJECT_AND_RESET");
                     for (Gate gate : Gate.values()) {
-                        checkGate(gate, keyspan, store, expected);
-                        System.out.println("PASS SIM " + (keyspan ? "KEYSPAN" : "FTDI") + " " + gate);
+                        checkGate(gate, cable, store, expected);
+                        System.out.println("PASS SIM " + cable.name() + " " + gate);
                     }
                 }
             }

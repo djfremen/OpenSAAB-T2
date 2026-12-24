@@ -22,7 +22,7 @@ OUTPUT = RESEARCH / "output/tech2-main-20261215/slim.1/android-arm64"
 JNI = OUTPUT / "native/host/libopensaab_tech2_serial.dylib"
 JBR = Path("/Applications/Android Studio.app/Contents/jbr/Contents/Home/bin")
 SOURCES = [REPO / "android/tech2-dev/com/opensaab/usb" / f"Tech2{unit}.java"
-           for unit in ("Read", "Native", "Port", "Simulation", "MacPort", "Status", "Trace", "Exchange", "Console")]
+           for unit in ("Read", "Cable", "Native", "Port", "Simulation", "MacPort", "Status", "Trace", "Exchange", "Console")]
 SOURCES.append(HERE / "Tech2ReadHost.java")
 
 

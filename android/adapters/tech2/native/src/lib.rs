@@ -12,7 +12,7 @@ use std::cell::RefCell;
 
 // One native session per short-lived worker thread, no pointers cross JNI.
 // 0 releases it, 1 begins, 2 handles RX or a clock tick, and 3 returns the
-// snapshot after confirmed exit. 4–7 are stateless USB framing operations.
+// snapshot after confirmed exit. 4–10 are stateless USB framing and control operations.
 thread_local! {
     static SESSION: RefCell<Option<ReadOnlySession>> = const {RefCell::new(None)};
     static WRITE_SESSION: RefCell<Option<VerifiedWriteSession>> = const {RefCell::new(None)};
@@ -71,6 +71,11 @@ fn step(
             }
             return Ok(data[2..].to_vec());
         }
+        8 => return Ok(ch340::uart(data)?.to_vec()),
+        // The host supplies only the transcript of completed USB transfers.
+        // A zero-length response means the profile's setup is complete.
+        9 => return Ok(ch340::next_setup(data)?.map(Vec::from).unwrap_or_default()),
+        10 if data.is_empty() => return Ok(ch340::CLOSE.to_vec()),
         _ => {}
     }
     let s = slot.as_mut().ok_or("No session")?;

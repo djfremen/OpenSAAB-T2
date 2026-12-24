@@ -18,6 +18,7 @@ final class Tech2Console {
         USB("INFO [Route] Direct USB selected"),
         KEYSPAN("INFO [Adapter] Keyspan USA-19HS selected"),
         FTDI("INFO [Adapter] FTDI FT232R selected"),
+        CH340("INFO [Adapter] CH340 selected · Read only"),
         SIM("INFO [Route] Simulation selected · offline"),
         MAC("INFO [Route] Mac bridge selected"),
         DISCOVER("INFO [USB] Checking adapter and permission"),
@@ -107,6 +108,14 @@ final class Tech2Console {
             case START: return "DEBUG [Timing] Timing collection started";
             case OPEN: return "INFO [Link] Opening transport";
             case CLAIM: return "DEBUG [USB] Interface claimed";
+            case CH340_REVISION: case CH340_INITIAL_LINE:
+                if (count < 0 || count > 255) return "WARN [USB] CH340 value out of range";
+                return String.format(Locale.ROOT, event == Tech2Trace.Event.CH340_REVISION
+                        ? "DEBUG [USB] CH340 revision 0x%02X" : "DEBUG [USB] CH340 initial line 0x%02X", count);
+            case CH340_FLOW_OFF: return "DEBUG [USB] CH340 RTS/CTS disabled";
+            case CH340_RX_LENGTH:
+                return count >= 1 && count <= 32 ? "DEBUG [USB] CH340 received " + count + " bytes"
+                        : "WARN [USB] CH340 length out of range";
             case CONFIGURED: return "INFO [Link] Transport ready";
             case ENTER_TX: return "DEBUG [Read] Requesting read mode";
             case VERIFY_TX: return "DEBUG [Read] Checking for a response";

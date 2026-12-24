@@ -15,6 +15,7 @@ final class Tech2Trace {
     interface Monitor { void onEvent(Event event, int count, long utcMs, long nanos); }
     Monitor monitor;
     enum Event {
+        CH340_REVISION, CH340_INITIAL_LINE, CH340_FLOW_OFF, CH340_RX_LENGTH,
         START, OPEN, CLAIM, CONFIGURED, ENTER_TX, VERIFY_TX, ENTRY_ACK, FIRST_RX,
         CHUNK_TX, CHUNK_VALID, EXIT_TX, EXIT_ACK, CLOSE, RELEASE, CLOSED,
         STATUS_ONLY, USB_EMPTY_OR_ERROR, LINE_ERROR, SHORT_TX, DEVICE_CHANGED,
@@ -27,13 +28,13 @@ final class Tech2Trace {
     private String id;
     private int packets, status, empty, uart, partial, dropped;
 
-    void enable(String version, boolean keyspan) {
-        if (version == null || !version.matches("0\\.3\\.0-dev\\.(?:serial\\.(?:[1-9]|10)|(?:slim|writeback)\\.[1-9][0-9]?)|0\\.[3-9]\\.\\d+(?:-beta\\.[1-9][0-9]?)?")) return;
+    void enable(String version, Tech2Cable adapter) {
+        if (version == null || !version.matches("0\\.3\\.0-dev\\.(?:serial\\.(?:[1-9]|10)|(?:slim|writeback|ch340)\\.[1-9][0-9]?)|0\\.[3-9]\\.\\d+(?:-beta\\.[1-9][0-9]?)?")) return;
         id = UUID.randomUUID().toString();
         start = System.nanoTime();
         lines = new StringBuilder("Attempt ").append(id).append('\n').append(Instant.now())
                 .append(" · ").append(version).append(" · Direct USB · ")
-                .append(keyspan ? "Keyspan" : "FTDI").append('\n');
+                .append(adapter.shortName).append('\n');
         event(Event.START, 0);
     }
 

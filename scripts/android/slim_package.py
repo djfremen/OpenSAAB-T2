@@ -14,7 +14,7 @@ ANDROID = '{http://schemas.android.com/apk/res/android}'
 
 
 def enabled(version):
-    return re.fullmatch(r'0\.3\.0-dev\.(slim|writeback)\.[1-9][0-9]?', version) is not None
+    return re.fullmatch(r'0\.3\.0-dev\.(slim|writeback|ch340)\.[1-9][0-9]?', version) is not None
 
 
 def shared_provenance(provenance, files):

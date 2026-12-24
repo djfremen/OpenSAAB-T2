@@ -53,8 +53,7 @@ public final class Tech2Companion {
     private Dialog sheet;
     private AlertDialog prompt;
     private Route selected = Route.USB;
-    private boolean keyspan = true;
-    private boolean adapterDetected = false;
+    private Tech2Cable adapter = Tech2Cable.KEYSPAN;
     private boolean lastWriteVerified = false;
     private boolean lastExitUnconfirmed = false;
     private boolean cardDetailsVisible = false;
@@ -110,7 +109,7 @@ public final class Tech2Companion {
     public static boolean available(Activity activity) {
         if ((activity.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0
                 && "com.opensaab.tech2.serialdev".equals(activity.getPackageName())
-                && AppBuildProfile.installedVersion(activity).matches("0\\.3\\.0-dev\\.(slim|writeback)\\.[1-9][0-9]?")) {
+                && AppBuildProfile.installedVersion(activity).matches("0\\.3\\.0-dev\\.(slim|writeback|ch340)\\.[1-9][0-9]?")) {
             return true;
         }
         return AppBuildProfile.physicalTech2Enabled(activity);
@@ -441,6 +440,8 @@ public final class Tech2Companion {
 
     private void selectRoute(Route route) {
         if (!routeAllowed(route, enableSimulation, enableMacBridge)) return;
+        if (route == Route.MAC && adapter == Tech2Cable.CH340) return;
+        if (route != selected) clearCard();
         if (selected == Route.SIM && route != Route.SIM) discardImage();
         selected = route;
         capture.setChecked(false);
@@ -452,58 +453,85 @@ public final class Tech2Companion {
         change();
     }
 
-    /** Passive descriptor inventory only — never opens a USB handle or transmits bytes. */
+    private void clearCard() {
+        if (lastPhysicalSsa != null) java.util.Arrays.fill(lastPhysicalSsa, (byte)0);
+        lastPhysicalSsa = null;
+        lastPhysicalDevice = null;
+        lastPhysicalStatus = null;
+        lastWriteVerified = false;
+        statusCard.setVisibility(View.GONE);
+    }
+
+    private void selectCable(Tech2Cable next) {
+        if (adapter == next) return;
+        clearCard();
+        confirmation.cancel();
+        pendingReadPermissionDevice = null;
+        chosenDevice = null;
+        capture.setChecked(false);
+        adapter = next;
+    }
+
+    /** Passive descriptor inventory only. Never switch cables under an operation or consent. */
     private void refreshAdapters(boolean userInitiated) {
-        boolean hasKeyspan = false;
-        boolean hasFtdi = false;
+        java.util.EnumSet<Tech2Cable> found = java.util.EnumSet.noneOf(Tech2Cable.class);
         if (usb != null) {
             for (UsbDevice dev : usb.getDeviceList().values()) {
-                int vid = dev.getVendorId(), pid = dev.getProductId();
-                if (vid == 0x06cd && pid == 0x0121) hasKeyspan = true;
-                else if (vid == 0x0403 && pid == 0x6001) hasFtdi = true;
+                Tech2Cable candidate = Tech2Cable.identify(dev.getVendorId(), dev.getProductId());
+                if (candidate != null) found.add(candidate);
             }
         }
-        adapterDetected = hasKeyspan || hasFtdi;
-        if (hasKeyspan && !hasFtdi) keyspan = true;
-        else if (hasFtdi && !hasKeyspan) keyspan = false;
-        updateAdapterBanner();
+        if (userInitiated && found.size() == 1 && selected == Route.USB
+                && pendingReadPermissionDevice == null
+                && attempt == null && writeAttempt == null && !authorizingApi) {
+            selectCable(found.iterator().next());
+        }
+        updateAdapterBanner(found);
         if (userInitiated && visible()) {
             note(Note.DISCOVER);
+            if (found.contains(adapter)) noteCable();
             controls();
         }
     }
 
-    private void updateAdapterBanner() {
+    private void updateAdapterBanner(java.util.EnumSet<Tech2Cable> found) {
         if (selected != Route.USB) return;
-        if (!adapterDetected) {
+        if (!found.isEmpty() && !found.contains(adapter)) {
+            adapterBtn.setText("Choose adapter");
+            VinPrivacy.text(hint, "Select the RS-232 cable connected to your Tech 2.");
+            hint.setTextColor(0xffffcb85);
+            return;
+        }
+        if (found.isEmpty()) {
             adapterBtn.setText("No adapter detected");
-            VinPrivacy.text(hint, "Connect a Keyspan USA-19HS or FTDI cable, then tap Refresh.");
+            VinPrivacy.text(hint, "Connect a Keyspan USA-19HS, FTDI or CH340 RS-232 cable, then tap Refresh.");
             hint.setTextColor(0xffb9cbd6);
-        } else if (keyspan) {
-            adapterBtn.setText("Keyspan USA-19HS · Direct USB");
+            return;
+        }
+        adapterBtn.setText(adapter.label + " · Direct USB");
+        if (adapter == Tech2Cable.KEYSPAN) {
             VinPrivacy.text(hint, "Verified USB-RS232 · Tech 2 will briefly restart (~4 s) during read.");
             hint.setTextColor(0xffb9cbd6);
         } else {
-            adapterBtn.setText("FTDI FT232R · Direct USB");
-            VinPrivacy.text(hint, "Generic FTDI — verify this cable is connected to an idle Tech 2.");
+            VinPrivacy.text(hint, adapter == Tech2Cable.CH340
+                    ? "Read only · Verify the RS-232 cable and Tech 2 pinout. Hardware verification pending."
+                    : "Generic FTDI — verify this cable is connected to an idle Tech 2.");
             hint.setTextColor(0xffffcb85);
         }
     }
 
     private void chooseAttachedAdapter() {
         if (!visible() || selected != Route.USB || attempt != null || writeAttempt != null || authorizingApi) return;
-        refreshAdapters(false);
         SessionSheet.Menu menu = new SessionSheet.Menu(activity);
-        menu.add("Keyspan USA-19HS (06CD:0121)", () -> {
-            keyspan = true;
-            capture.setChecked(false);
-            change();
-        });
-        menu.add("FTDI FT232R (0403:6001)", () -> {
-            keyspan = false;
-            capture.setChecked(false);
-            change();
-        });
+        for (Tech2Cable cable : Tech2Cable.values()) {
+            String label = String.format(Locale.ROOT, "%s (%04X:%04X)", cable.label, cable.vendor, cable.product);
+            menu.add(label, () -> {
+                selectCable(cable);
+                noteCable();
+                capture.setChecked(false);
+                change();
+            });
+        }
         menu.show("Select USB-RS232 Adapter");
     }
 
@@ -520,7 +548,7 @@ public final class Tech2Companion {
             prepare(false);
             return;
         }
-        if (selected == Route.USB && lastPhysicalSsa != null && lastPhysicalStatus == Tech2Status.PRE_AUTH) {
+        if (adapter.writable && selected == Route.USB && lastPhysicalSsa != null && lastPhysicalStatus == Tech2Status.PRE_AUTH) {
             startAutoSecurityFlow();
             return;
         }
@@ -529,7 +557,7 @@ public final class Tech2Companion {
 
     private void onSecondaryAction() {
         if (!visible() || selected != Route.USB || attempt != null || writeAttempt != null || authorizingApi || choosing || loading != null) return;
-        if (lastPhysicalSsa != null && lastPhysicalStatus == Tech2Status.POST_AUTH) {
+        if (adapter.writable && lastPhysicalSsa != null && lastPhysicalStatus == Tech2Status.POST_AUTH) {
             startAutoSecurityFlow();
         } else {
             prepare(false);
@@ -543,20 +571,20 @@ public final class Tech2Companion {
             if (lastPhysicalSsa != null) {
                 menu.add("Save .bin…", this::choosePhysicalSave);
             }
-            if (!writeJournal.active() && unresolved == null) {
+            if (adapter.writable && !writeJournal.active() && unresolved == null) {
                 menu.add("Write .bin to Tech 2…", this::choosePhysicalInject);
             }
-            if (writeJournal.active()) {
+            if (adapter.writable && writeJournal.active()) {
                 menu.add("Restore Backup…", this::confirmRestoreFromJournal);
             }
-            menu.add("Exit Download Mode", this::confirmExitDownloadMode);
-            if (!writeJournal.active() && unresolved == null) {
+            if (adapter.writable) menu.add("Exit Download Mode", this::confirmExitDownloadMode);
+            if (adapter.writable && !writeJournal.active() && unresolved == null) {
                 menu.add("Init Blank (Reset to [INIT-AUTH])…", this::confirmPhysicalInit);
             }
             if (!writeJournal.active() && unresolved == null) {
                 menu.add("Simulation (Offline)", this::offerSimulator);
             }
-            if (enableMacBridge) {
+            if (enableMacBridge && adapter != Tech2Cable.CH340) {
                 menu.add("Mac bridge", () -> selectRoute(Route.MAC));
             }
             menu.add("Recording & history…", () -> SessionSheet.show(activity, "Recording & history", recordingOptions));
@@ -573,12 +601,14 @@ public final class Tech2Companion {
             return;
         }
         statusCard.setVisibility(View.VISIBLE);
-        exitRecoveryBtn.setVisibility(lastExitUnconfirmed ? View.VISIBLE : View.GONE);
+        exitRecoveryBtn.setVisibility(adapter.writable && lastExitUnconfirmed ? View.VISIBLE : View.GONE);
         if (lastPhysicalSsa == null) {
             cardBadge.setText("[RECOVERY]");
             cardBadge.setTextColor(0xffffcb85);
             VinPrivacy.text(cardVehicle, "Previous operation did not confirm exit");
-            VinPrivacy.text(cardGuidance, "Tap Exit Download Mode if the Tech 2 is still showing the download screen.");
+            VinPrivacy.text(cardGuidance, adapter.writable
+                    ? "Tap Exit Download Mode if the Tech 2 is still showing the download screen."
+                    : "Check the handheld and confirm the cable is free before trying again.");
             VinPrivacy.text(cardDetails, detailText == null ? "" : detailText);
             return;
         }
@@ -591,7 +621,9 @@ public final class Tech2Companion {
         else cardBadge.setTextColor(0xffffab6b);
 
         VinPrivacy.text(cardVehicle, vin != null ? decodeSaabVinHeadline(vin) : "No vehicle identity in card region");
-        if (st == Tech2Status.PRE_AUTH) {
+        if (!adapter.writable) {
+            VinPrivacy.text(cardGuidance, "Read only · Authorization and card changes are unavailable with this cable.");
+        } else if (st == Tech2Status.PRE_AUTH) {
             VinPrivacy.text(cardGuidance, "Security access request ready. Tap Get Security Access.");
         } else if (st == Tech2Status.POST_AUTH) {
             VinPrivacy.text(cardGuidance, verifiedWrite
@@ -872,7 +904,7 @@ public final class Tech2Companion {
         if (Build.VERSION.SDK_INT >= 33) activity.registerReceiver(detached, filter, Context.RECEIVER_NOT_EXPORTED);
         else activity.registerReceiver(detached, filter);
         listening = true;
-        refreshAdapters(false);
+        refreshAdapters(true);
         change();
     }
 
@@ -888,7 +920,13 @@ public final class Tech2Companion {
                     return;
                 }
                 UsbDevice grantedDev = i.getParcelableExtra(UsbManager.EXTRA_DEVICE);
-                boolean granted = i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
+                // Immutable pending intents may not carry extras. Recheck the actual grant
+                // against the exact attachment before showing a fresh consent prompt.
+                boolean granted;
+                try {
+                    granted = Tech2UsbPort.sameDevice(pending, Tech2UsbPort.select(usb, adapter))
+                            && usb.hasPermission(pending);
+                } catch (IOException | SecurityException e) { granted = false; }
                 if (!granted || (grantedDev != null && !Tech2UsbPort.sameDevice(pending, grantedDev))) {
                     reset("USB permission denied", "Grant USB access before reading the Tech 2.");
                     state.setTextColor(0xffffcb85);
@@ -897,7 +935,7 @@ public final class Tech2Companion {
                 }
                 chosenDevice = pending;
                 note(Note.READY);
-                confirmRead(new Tech2Read(Route.USB, keyspan), false);
+                confirmRead(new Tech2Read(Route.USB, adapter), false);
                 return;
             }
             if (!UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) return;
@@ -907,6 +945,7 @@ public final class Tech2Companion {
             UsbDevice gone = i.getParcelableExtra(UsbManager.EXTRA_DEVICE);
             if (gone != null && !chosenDevice.equals(gone)) return;
             note(Note.DETACH);
+            clearCard();
             change();
             if (attempt == null && unresolved == null) reset("USB disconnected", "Connect the cable and request a fresh read.");
             showProgress();
@@ -949,8 +988,8 @@ public final class Tech2Companion {
 
         // State-driven Primary + Secondary CTA (exact parity with macOS)
         if (journalActive && direct) {
-            read.setText("Restore Backup");
-            read.setEnabled(!busy);
+            read.setText(adapter.writable ? "Restore Backup" : "Restore requires a writable adapter");
+            read.setEnabled(!busy && adapter.writable);
             secondaryBtn.setVisibility(View.GONE);
         } else if (unresolved != null) {
             read.setText("Review cleanup");
@@ -960,13 +999,13 @@ public final class Tech2Companion {
             read.setText("Run simulation");
             read.setEnabled(!busy || waiting);
             secondaryBtn.setVisibility(View.GONE);
-        } else if (direct && lastPhysicalSsa != null && lastPhysicalStatus == Tech2Status.PRE_AUTH) {
+        } else if (direct && adapter.writable && lastPhysicalSsa != null && lastPhysicalStatus == Tech2Status.PRE_AUTH) {
             read.setText("Get Security Access");
             read.setEnabled(!busy);
             secondaryBtn.setText("Read Again");
             secondaryBtn.setVisibility(View.VISIBLE);
             secondaryBtn.setEnabled(!busy);
-        } else if (direct && lastPhysicalSsa != null && lastPhysicalStatus == Tech2Status.POST_AUTH) {
+        } else if (direct && adapter.writable && lastPhysicalSsa != null && lastPhysicalStatus == Tech2Status.POST_AUTH) {
             read.setText(capture.isChecked() ? "Read and record" : "Read Again");
             read.setEnabled(!busy || waiting);
             secondaryBtn.setText("Re-authorize…");
@@ -982,7 +1021,7 @@ public final class Tech2Companion {
             secondaryBtn.setVisibility(View.GONE);
         }
 
-        exitRecoveryBtn.setVisibility(direct && lastExitUnconfirmed && !busy ? View.VISIBLE : View.GONE);
+        exitRecoveryBtn.setVisibility(adapter.writable && direct && lastExitUnconfirmed && !busy ? View.VISIBLE : View.GONE);
         exitRecoveryBtn.setEnabled(!busy);
         record.setEnabled(!busy && direct);
         capture.setEnabled(!busy && direct);
@@ -1003,6 +1042,14 @@ public final class Tech2Companion {
         else sheet.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
+    private void noteCable() {
+        switch (adapter) {
+            case KEYSPAN: note(Note.KEYSPAN); break;
+            case FTDI: note(Note.FTDI); break;
+            case CH340: note(Note.CH340); break;
+        }
+    }
+
     private void change() {
         confirmation.cancel();
         pendingReadPermissionDevice = null;
@@ -1020,7 +1067,7 @@ public final class Tech2Companion {
         if (attempt != null) { cancel(); return; }
         if (loading != null || choosing) cancelImport();
         note(selected == Route.SIM ? Note.SIM : selected == Route.MAC ? Note.MAC : Note.USB);
-        note(keyspan ? Note.KEYSPAN : Note.FTDI);
+        if (selected != Route.USB) noteCable();
         Tech2Video.mark(activity, null);
         reset(unresolved == null ? "Ready · " + selected.label : "Check previous session",
               unresolved == null ? (selected == Route.SIM ? "No hardware access" : "No current card read") : unresolved);
@@ -1122,15 +1169,16 @@ public final class Tech2Companion {
         Tech2Video.mark(activity, null);
         note(Note.RESET);
         reset("Ready · " + selected.label, "No current card read");
-        Tech2Read next = new Tech2Read(selected, keyspan);
+        if (selected == Route.USB) { clearCard(); controls(); }
+        Tech2Read next = new Tech2Read(selected, adapter);
         next.connectFirst = connectFirst;
-        if (selected == Route.SIM) { begin(next, new Tech2Simulation(keyspan, image), false); return; }
+        if (selected == Route.SIM) { begin(next, new Tech2Simulation(adapter, image), false); return; }
         if (selected == Route.USB) {
             refreshAdapters(false);
             note(Note.DISCOVER);
             try {
                 if (usb == null) throw new IOException();
-                chosenDevice = Tech2UsbPort.select(usb, keyspan);
+                chosenDevice = Tech2UsbPort.select(usb, adapter);
                 if (!usb.hasPermission(chosenDevice)) {
                     PendingIntent pi = PendingIntent.getBroadcast(activity, 0,
                         new Intent(activity.getPackageName()+".SERIAL_PERMISSION").setPackage(activity.getPackageName()),
@@ -1158,8 +1206,8 @@ public final class Tech2Companion {
                     .setNegativeButton("Cancel", (d,w) -> confirmation.cancel())
                     .setOnCancelListener(d -> confirmation.cancel())
                     .setPositiveButton("Connect", (d,w) -> {
-                        if (visible() && confirmation.consume(id) && selected == next.route && keyspan == next.keyspan)
-                            begin(next, new Tech2UsbPort(usb, device, keyspan, next), false);
+                        if (visible() && confirmation.consume(id) && selected == next.route && adapter == next.adapter)
+                            begin(next, new Tech2UsbPort(usb, device, next), false);
                     }).show();
                 markPromptTaps();
                 return;
@@ -1186,19 +1234,20 @@ public final class Tech2Companion {
         boolean recording = !connected && next.route == Route.USB && capture.isChecked();
         prompt = new AlertDialog.Builder(activity).setTitle("Read once?")
             .setMessage(next.source() + "\nUse a powered, idle handheld."
-                    + (selected == Route.USB && !keyspan ? " If the handheld stays silent for two seconds, the app may send one more entry request." : "")
+                    + (adapter == Tech2Cable.CH340 ? " Confirm that this is an RS-232 cable wired for the Tech 2. CH340 reads are unverified." : "")
+                    + (selected == Route.USB && adapter == Tech2Cable.FTDI ? " If the handheld stays silent for two seconds, the app may send one more entry request." : "")
                     + " The read requests a warm restart. A stopped read can leave download mode active. Real 714-byte reads are saved privately and may contain a VIN."
                     + (recording ? "\n\nRecord this attempt, including any partial card data and VIN, for local replay? Only the last five recordings are kept." : ""))
             .setNegativeButton("Cancel", (d,w) -> decline(id))
             .setOnCancelListener(d -> decline(id))
             .setPositiveButton(recording ? "Read and record" : "Read once", (d,w) -> {
-                if (!visible() || !confirmation.consume(id) || next.route != selected || next.keyspan != keyspan) return;
+                if (!visible() || !confirmation.consume(id) || next.route != selected || next.adapter != adapter) return;
                 if (connected) startConnected(next);
-                else if (next.route == Route.USB) begin(next, new Tech2UsbPort(usb, device, keyspan, next), recording);
+                else if (next.route == Route.USB) begin(next, new Tech2UsbPort(usb, device, next), recording);
                 else if (next.route == Route.MAC && enableMacBridge) {
                     boolean emulator = Build.HARDWARE.equals("ranchu") || Build.HARDWARE.equals("goldfish")
                         || Build.FINGERPRINT.contains("emulator") || Build.MODEL.startsWith("sdk_gphone");
-                    begin(next, new Tech2MacPort(emulator, keyspan), false);
+                    begin(next, new Tech2MacPort(emulator, adapter), false);
                 }
             }).show();
         markPromptTaps();
@@ -1232,13 +1281,14 @@ public final class Tech2Companion {
                 default: break;
             }
         });
+        if (job.route == Route.USB) noteCable();
         if (job.route == Route.USB && (record.isChecked() || recording)) {
             String version = AppBuildProfile.installedVersion(activity);
-            job.trace.enable(version, job.keyspan);
+            job.trace.enable(version, job.adapter);
             Tech2Video.mark(activity, job.trace.id());
             if (recording) {
                 capture.setChecked(false);
-                job.exchange.enable(version, job.keyspan, job.trace.id());
+                job.exchange.enable(version, job.adapter, job.trace.id());
                 if (!job.exchange.enabled()) {
                     note(Note.CAPTURE_ERROR);
                     reset("Recording unavailable", "No read started. Check the installed app version.");
@@ -1289,7 +1339,7 @@ public final class Tech2Companion {
 
     private void finish(Tech2Read job, boolean guarded) {
         clock.removeCallbacks(tick);
-        boolean current = attempt == job && visible() && selected == job.route && keyspan == job.keyspan;
+        boolean current = attempt == job && visible() && selected == job.route && adapter == job.adapter;
         boolean success = job.deliver(current);
         job.trace.monitor = null;
         if (job.trace.enabled()) {
@@ -1411,10 +1461,14 @@ public final class Tech2Companion {
     // -------------------------------------------------------------------------
 
     private UsbDevice requirePhysicalUsbForWrite(boolean requireSameAsLastRead) {
+        if (!adapter.writable) {
+            reset("Read only", "Use a supported write adapter and perform a fresh read first.");
+            return null;
+        }
         try {
             refreshAdapters(false);
             if (usb == null) throw new IOException("USB host unavailable");
-            UsbDevice dev = Tech2UsbPort.select(usb, keyspan);
+            UsbDevice dev = Tech2UsbPort.select(usb, adapter);
             if (requireSameAsLastRead && lastPhysicalDevice != null && !Tech2UsbPort.sameDevice(lastPhysicalDevice, dev)) {
                 reset("USB adapter changed", "The attached cable changed since the last read. Tap Read Security Status first.");
                 state.setTextColor(0xffffcb85);
@@ -1443,6 +1497,7 @@ public final class Tech2Companion {
     }
 
     private void startAutoSecurityFlow() {
+        if (!adapter.writable) return;
         if (!visible() || selected != Route.USB || attempt != null || writeAttempt != null || authorizingApi || writeJournal.active()) return;
         if (lastPhysicalSsa == null
                 || (lastPhysicalStatus != Tech2Status.PRE_AUTH && lastPhysicalStatus != Tech2Status.POST_AUTH)) {
@@ -1479,7 +1534,14 @@ public final class Tech2Companion {
         markPromptTaps();
     }
 
+    private boolean writableSelection(UsbDevice device) {
+        return selected == Route.USB && adapter.writable && device != null
+                && Tech2Cable.identify(device.getVendorId(), device.getProductId()) == adapter
+                && Tech2UsbPort.sameDevice(chosenDevice, device);
+    }
+
     private void runOpenSaabApiThenWrite(UsbDevice device, byte[] preAuth, String vin) {
+        if (!writableSelection(device)) return;
         authorizingApi = true;
         controls();
         reset("Step 2/3 · Authorizing via OpenSAAB API…", "VIN: " + vin + "\nWaiting for validated [POST-AUTH] response…");
@@ -1752,11 +1814,11 @@ public final class Tech2Companion {
 
     private void launchPhysicalWrite(Tech2Write.Mode mode, UsbDevice device, byte[] expectedPre,
             byte[] target, byte[] restoreExpectedTarget, boolean skipIfIdentical, boolean serviceValidated) {
-        if (!visible() || attempt != null || writeAttempt != null) return;
+        if (!visible() || attempt != null || writeAttempt != null || !writableSelection(device)) return;
         Tech2Trace trace = new Tech2Trace();
         Tech2Exchange exchange = new Tech2Exchange();
         Tech2Write[] holder = new Tech2Write[1];
-        Tech2UsbPort port = Tech2UsbPort.forWrite(usb, device, keyspan,
+        Tech2UsbPort port = Tech2UsbPort.forWrite(usb, device, adapter,
                 () -> holder[0] != null && holder[0].isCancelled(), trace, exchange);
 
         Tech2Write worker = new Tech2Write(mode, port, writeJournal, SystemClock::elapsedRealtime,
@@ -1816,7 +1878,7 @@ public final class Tech2Companion {
         started = SystemClock.elapsedRealtime();
         displayed = 0;
         clock.setVisibility(View.VISIBLE);
-        reset("Starting " + mode.name() + "…", (keyspan ? "Keyspan USA-19HS" : "FTDI FT232R") + " · Direct USB");
+        reset("Starting " + mode.name() + "…", adapter.label + " · Direct USB");
         controls();
         showProgress();
         new Thread(worker::execute, "Tech2Write").start();

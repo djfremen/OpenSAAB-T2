@@ -97,7 +97,7 @@ public final class Tech2ConsoleTest {
         trace.event(Event.CLOSE, 0);
         check(log.size() == 5, "detached");
         trace.monitor = log::event;
-        trace.enable("0.3.0-dev.slim.1", false);
+        trace.enable("0.3.0-dev.slim.1", Tech2Cable.FTDI);
         trace.event(Event.OPEN, 0);
         trace.validated(Event.CHUNK_VALID, 80);
         check(log.text(1).contains("80/714"), "history and monitor both active");

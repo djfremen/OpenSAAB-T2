@@ -13,7 +13,7 @@ PACKAGE = 'com.opensaab.tech2.serialdev'
 MAIN = 'com.opensaab.tech2.MainActivity'
 LIBRARY = 'lib/arm64-v8a/libopensaab_tech2_serial.so'
 ANDROID = '{http://schemas.android.com/apk/res/android}'
-DEV_CLASSES = ('Tech2Native', 'Tech2MacPort', 'Tech2UsbPort', 'Tech2Read', 'Tech2Write', 'Tech2WriteJournal',
+DEV_CLASSES = ('Tech2Cable', 'Tech2Native', 'Tech2MacPort', 'Tech2UsbPort', 'Tech2Read', 'Tech2Write', 'Tech2WriteJournal',
                'Tech2Port', 'Tech2Recovery', 'Tech2Simulation', 'Tech2Status', 'Tech2Trace', 'Tech2Exchange',
                'Tech2Home', 'Tech2Console')
 # Private test video (Tech2Video*) and VinPrivacy ship in every build since 0.3.0-dev.writeback.11.
@@ -32,10 +32,11 @@ def validate_identity(profile, version, code):
         if profile != 'arm64' or code != expected:
             raise ValueError('Physical Tech 2 release requires a matching ARM64 version and code')
         return
-    match = re.fullmatch(r'0\.3\.0-dev\.(serial|slim|writeback)\.([1-9][0-9]?)', version)
-    # Published serial versions keep their old verifier. slim and writeback are buildable.
-    base = 300020 if match and match[1] == 'writeback' else 300010 if match and match[1] == 'slim' else 300000
-    if profile != 'arm64' or not match or code != base + int(match[2]) or (match[1] == 'serial' and code > 300010):
+    match = re.fullmatch(r'0\.3\.0-dev\.(serial|slim|writeback|ch340)\.([1-9][0-9]?)', version)
+    # Preserve historical ordinals. CH340 starts above the last writeback slot.
+    bases = {'serial': 300000, 'slim': 300010, 'writeback': 300020, 'ch340': 300120}
+    if (profile != 'arm64' or not match or code != bases[match[1]] + int(match[2])
+            or (match[1] == 'serial' and code > 300010)):
         raise ValueError('Physical Tech 2 requires a matching ARM64 preview version and code')
 
 
@@ -50,7 +51,7 @@ def validate_library(data, pin):
 def load_overlay(args):
     path, pin = args.tech2_dev_library, args.tech2_dev_sha256
     if path is None and pin is None:
-        if args.version_name.startswith(('0.3.0-dev.serial.', '0.3.0-dev.slim.', '0.3.0-dev.writeback.')):
+        if args.version_name.startswith(('0.3.0-dev.serial.', '0.3.0-dev.slim.', '0.3.0-dev.writeback.', '0.3.0-dev.ch340.')):
             raise ValueError('A serial development version requires the pinned Physical Tech 2 reader')
         if args.report_dependencies_manifest:
             raise ValueError('The cached report dependency override is only for Physical Tech 2 development')
@@ -65,8 +66,8 @@ def load_overlay(args):
                 or args.release_channel != 'developer_preview'):
             raise ValueError('Physical Tech 2 development is restricted to isolated debug-signed builds')
         validate_identity(args.profile, args.version_name, args.version_code)
-        if not args.version_name.startswith(('0.3.0-dev.slim.', '0.3.0-dev.writeback.')):
-            raise ValueError('This preview requires 0.3.0-dev.slim.N (300010+N) or 0.3.0-dev.writeback.N (300020+N)')
+        if not args.version_name.startswith(('0.3.0-dev.slim.', '0.3.0-dev.writeback.', '0.3.0-dev.ch340.')):
+            raise ValueError('This preview requires 0.3.0-dev.slim.N, writeback.N or ch340.N')
     if not args.native_input_manifest:
         raise ValueError('Physical Tech 2 requires the pinned base --native-input-manifest')
     # Package the checked bytes, even if a parallel native build replaces this file.
@@ -116,7 +117,9 @@ def provenance(base, pin):
         'source_application_version': base['application_version'],
         'source_revision': base['source_revision'],
         'capabilities': (
-            'Physical Tech 2 canonical VerifiedWriteSession + read-only serial protocol. Exact-candidate physical verification required.'
+            'Physical Tech 2 CH340 1A86:7523 read-only USB, FTDI and Keyspan verified-write protocol. Hardware pending.'
+            if base['application_version'].startswith('0.3.0-dev.ch340.')
+            else 'Physical Tech 2 canonical VerifiedWriteSession + read-only serial protocol. Exact-candidate physical verification required.'
             if str(base.get('application_version', '')).startswith('0.3.0-dev.writeback.') or is_release_companion(str(base.get('application_version', '')))
             else 'Private Physical Tech 2 read-only serial protocol. Physical verification pending.'
         ),
@@ -163,5 +166,8 @@ def verify_overlay(apk, pin):
         version = json.loads(apk.read('assets/build.json')).get('version_name', '')
         if re.fullmatch(r'0\.3\.0-dev\.serial\.(?:[1-9]|10)', version):
             expected.remove('Tech2Home')
+        # Preserve verification of builds predating the typed cable selector.
+        if re.fullmatch(r'0\.3\.0-dev\.(?:serial|slim|writeback)\.[1-9][0-9]?|0\.3\.0-beta\.1', version):
+            expected.remove('Tech2Cable')
     if seen != expected:
         raise ValueError('Physical Tech 2 development transports do not match the selected profile')

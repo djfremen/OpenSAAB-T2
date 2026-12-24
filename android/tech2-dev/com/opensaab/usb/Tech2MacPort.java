@@ -16,9 +16,10 @@ final class Tech2MacPort implements Tech2Port {
     private BufferedInputStream input;
     private boolean needsClose, fixture;
 
-    Tech2MacPort(boolean emulator, boolean keyspan) {
+    Tech2MacPort(boolean emulator, Tech2Cable cable) {
         this.emulator = emulator;
-        this.adapter = keyspan ? "KEYSPAN" : "FTDI";
+        if (cable == Tech2Cable.CH340) throw new IllegalArgumentException("CH340 requires direct USB");
+        this.adapter = cable.name();
     }
 
     public boolean fixture() { return fixture; }

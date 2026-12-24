@@ -54,18 +54,18 @@ final class Tech2Simulation implements Tech2Port {
         }
     }
 
-    private final boolean keyspan;
+    private final Tech2Cable adapter;
     private byte[] source;
     private int cursor;
     private byte[] response;
 
-    Tech2Simulation(boolean keyspan) {
-        this.keyspan = keyspan;
+    Tech2Simulation(Tech2Cable adapter) {
+        this.adapter = adapter;
         source = Image.initialBytes();
     }
 
-    Tech2Simulation(boolean keyspan, Image image) {
-        this.keyspan = keyspan;
+    Tech2Simulation(Tech2Cable adapter, Image image) {
+        this.adapter = adapter;
         source = image.snapshot();
     }
 
@@ -86,10 +86,10 @@ final class Tech2Simulation implements Tech2Port {
         if (source == null) throw new IOException("Simulation closed");
         if (response != null) throw new IOException("Pending simulation reply");
         int op = command[0] & 255;
-        int prefix = keyspan ? 1 : 2;
+        int prefix = adapter == Tech2Cable.CH340 ? 0 : adapter == Tech2Cable.KEYSPAN ? 1 : 2;
         int count = op == 0x81 ? command[6] & 255 : 1;
         byte[] packet = new byte[prefix + count + 3];
-        if (!keyspan) { packet[0] = 1; packet[1] = 0x60; }
+        if (adapter == Tech2Cable.FTDI) { packet[0] = 1; packet[1] = 0x60; }
         packet[prefix] = command[0];
         packet[prefix+1] = (byte)(0x55 + count);
         if (op == 0x81) {
@@ -104,14 +104,22 @@ final class Tech2Simulation implements Tech2Port {
 
     public byte[] receive() throws IOException {
         if (response == null) throw new IOException("No pending reply");
+        byte[] pending = response;
         try {
             Thread.sleep(85);
-            return Tech2Native.step(keyspan ? 6 : 7, response, 0);
+            if (adapter == Tech2Cable.CH340 && response.length > 32) {
+                byte[] chunk = Tech2Native.step(adapter.decodeOp, Arrays.copyOf(response, 32), 0);
+                byte[] tail = Arrays.copyOfRange(response, 32, response.length);
+                discardResponse();
+                response = tail;
+                return chunk;
+            }
+            return Tech2Native.step(adapter.decodeOp, response, 0);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("Interrupted");
         } finally {
-            discardResponse();
+            if (response == pending) discardResponse();
         }
     }
 }
