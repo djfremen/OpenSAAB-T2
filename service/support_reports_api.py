@@ -517,6 +517,17 @@ def _is_missing_object(exc):
             return True
     return False
 
+def _is_precondition_failed(exc):
+    if isinstance(exc, FileExistsError):
+        return True
+    resp = getattr(exc, 'response', None)
+    if isinstance(resp, dict):
+        code = str(resp.get('Error', {}).get('Code', ''))
+        status = resp.get('ResponseMetadata', {}).get('HTTPStatusCode')
+        if status == 412 or code in ('412', 'PreconditionFailed'):
+            return True
+    return False
+
 def _valid_mp4_header(header):
     return len(header) >= 12 and header[4:8] == b'ftyp' and bytes(header[8:12]) in VIDEO_BRANDS
 
@@ -686,10 +697,13 @@ def build_index(report_id, report, manifest, manifest_status='loaded'):
                        if top_program is not None else None,
             'sessions': sessions}
 
-def _put_json(client, bucket_name, key, doc):
+def _put_json(client, bucket_name, key, doc, if_none_match=None):
     body = json.dumps(doc, ensure_ascii=True, sort_keys=True, separators=(',', ':')).encode()
-    client.put_object(Bucket=bucket_name, Key=key, Body=body, ContentType='application/json',
-                      Metadata={'sha256': hashlib.sha256(body).hexdigest()})
+    kwargs = {'Bucket': bucket_name, 'Key': key, 'Body': body, 'ContentType': 'application/json',
+              'Metadata': {'sha256': hashlib.sha256(body).hexdigest()}}
+    if if_none_match is not None:
+        kwargs['IfNoneMatch'] = if_none_match
+    client.put_object(**kwargs)
 
 class Limits:
     def __init__(self, per_client=10, total_limit=100):
@@ -716,7 +730,7 @@ def make_router(storage, bucket, admin_token, manifest_source=None, manifest_ttl
     router = APIRouter()
     limits = Limits()
     probe_limits = Limits()
-    video_limits = Limits(per_client=3, total_limit=30)
+    video_limits = Limits(per_client=10, total_limit=30)
     cache = {'at': None, 'manifest': {}, 'status': 'unavailable'}
     cache_lock = threading.Lock()
 
@@ -853,19 +867,32 @@ def make_router(storage, bucket, admin_token, manifest_source=None, manifest_ttl
 
     def check_video_report(report_id):
         client = configured()
+        report_key = REPORT_PREFIX + report_id + '.json'
         try:
-            head = client.head_object(Bucket=bucket(), Key=REPORT_PREFIX + report_id + '.json')
+            head = client.head_object(Bucket=bucket(), Key=report_key)
         except Exception as exc:
             if _is_missing_object(exc):
                 raise HTTPException(404, 'Report not found') from None
             raise HTTPException(503, 'Report storage is temporarily unavailable') from None
         last_mod = head.get('LastModified')
-        if isinstance(last_mod, datetime.datetime):
-            if last_mod.tzinfo is None:
-                last_mod = last_mod.replace(tzinfo=datetime.timezone.utc)
-            age = (datetime.datetime.now(datetime.timezone.utc) - last_mod).total_seconds()
-            if age > VIDEO_WINDOW_SECONDS:
-                raise HTTPException(410, 'The 24-hour video upload window for this report has closed')
+        if not isinstance(last_mod, datetime.datetime):
+            raise HTTPException(410, 'The 24-hour video upload window for this report has closed')
+        if last_mod.tzinfo is None:
+            last_mod = last_mod.replace(tzinfo=datetime.timezone.utc)
+        origin_utc = last_mod
+        try:
+            raw = client.get_object(Bucket=bucket(), Key=report_key)['Body'].read(MAX_BYTES + 1)
+            if len(raw) <= MAX_BYTES:
+                created = json.loads(raw).get('created_utc')
+                if isinstance(created, str) and len(created) <= 40:
+                    parsed = datetime.datetime.fromisoformat(created.replace('Z', '+00:00'))
+                    if parsed.tzinfo is not None and parsed < origin_utc:
+                        origin_utc = parsed
+        except Exception:
+            pass
+        age = (datetime.datetime.now(datetime.timezone.utc) - origin_utc).total_seconds()
+        if age > VIDEO_WINDOW_SECONDS:
+            raise HTTPException(410, 'The 24-hour video upload window for this report has closed')
 
     def save_video(report_id, digest, size, spool):
         client = configured()
@@ -900,6 +927,7 @@ def make_router(storage, bucket, admin_token, manifest_source=None, manifest_ttl
             'uploaded_utc': _utc_now(),
             'retention_days': VIDEO_RETENTION_DAYS,
         }
+        uploaded_blob = False
         try:
             client.put_object(
                 Bucket=bucket(),
@@ -913,13 +941,39 @@ def make_router(storage, bucket, admin_token, manifest_source=None, manifest_ttl
                     'retention-days': str(VIDEO_RETENTION_DAYS),
                 },
             )
+            uploaded_blob = True
             stored = client.head_object(Bucket=bucket(), Key=video_key)
             if stored.get('ContentLength') != size or stored.get('Metadata', {}).get('sha256') != digest:
                 raise RuntimeError('Storage verification failed')
-            _put_json(client, bucket(), index_key, meta)
+            try:
+                _put_json(client, bucket(), index_key, meta, if_none_match='*')
+            except Exception as exc:
+                if _is_precondition_failed(exc):
+                    winner = json.loads(client.get_object(Bucket=bucket(), Key=index_key)['Body'].read(MAX_BYTES + 1))
+                    if isinstance(winner, dict) and winner.get('sha256') == digest:
+                        return {
+                            'stored': True,
+                            'already_stored': True,
+                            'report_id': report_id,
+                            'video_id': winner['video_id'],
+                            'size_bytes': winner['size_bytes'],
+                            'retention_days': winner.get('retention_days', VIDEO_RETENTION_DAYS),
+                        }
+                    if hasattr(client, 'delete_object'):
+                        try:
+                            client.delete_object(Bucket=bucket(), Key=video_key)
+                        except Exception:
+                            pass
+                    raise HTTPException(409, 'A video is already attached to this report') from None
+                raise
         except HTTPException:
             raise
         except Exception:
+            if uploaded_blob and hasattr(client, 'delete_object'):
+                try:
+                    client.delete_object(Bucket=bucket(), Key=video_key)
+                except Exception:
+                    pass
             raise HTTPException(503, 'Video storage was not confirmed; keep your local copy and retry') from None
         return {
             'stored': True,

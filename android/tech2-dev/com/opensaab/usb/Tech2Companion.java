@@ -514,7 +514,7 @@ public final class Tech2Companion {
             hint.setTextColor(0xffb9cbd6);
         } else {
             VinPrivacy.text(hint, adapter == Tech2Cable.CH340
-                    ? "Read only · Verify the RS-232 cable and Tech 2 pinout. Hardware verification pending."
+                    ? "Read-only · Verify the RS-232 cable and Tech 2 pinout."
                     : "Generic FTDI — verify this cable is connected to an idle Tech 2.");
             hint.setTextColor(0xffffcb85);
         }
@@ -1234,8 +1234,8 @@ public final class Tech2Companion {
         boolean recording = !connected && next.route == Route.USB && capture.isChecked();
         prompt = new AlertDialog.Builder(activity).setTitle("Read once?")
             .setMessage(next.source() + "\nUse a powered, idle handheld."
-                    + (adapter == Tech2Cable.CH340 ? " Confirm that this is an RS-232 cable wired for the Tech 2. CH340 reads are unverified." : "")
-                    + (selected == Route.USB && adapter == Tech2Cable.FTDI ? " If the handheld stays silent for two seconds, the app may send one more entry request." : "")
+                    + (adapter == Tech2Cable.CH340 ? " Confirm that this is an RS-232 cable wired for the Tech 2. CH340 is read-only (verified on one repinned Tech 2 cable)." : "")
+                    + (selected == Route.USB && (adapter == Tech2Cable.FTDI || adapter == Tech2Cable.CH340) ? " If the handheld stays silent for two seconds, the app may send one more entry request." : "")
                     + " The read requests a warm restart. A stopped read can leave download mode active. Real 714-byte reads are saved privately and may contain a VIN."
                     + (recording ? "\n\nRecord this attempt, including any partial card data and VIN, for local replay? Only the last five recordings are kept." : ""))
             .setNegativeButton("Cancel", (d,w) -> decline(id))

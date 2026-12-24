@@ -465,12 +465,14 @@ public final class ChipsoftUsbActivity extends Activity {
             if(nativeFirmware&&!"succeeded".equals(protocolCleanup))clean=false;
             try{File result=new File(run,"result.json");if(quit && clean && result.length()>0){String report=new String(java.nio.file.Files.readAllBytes(result.toPath()),StandardCharsets.UTF_8);log(report);if(dtcRead && !cancelled)saveEngineCodes(report,identity,run);if(vinCheck){identified=VehicleSession.fromProbe(new org.json.JSONObject(report));}}}catch(Exception e){if(dtcRead)clean=false;log("Result read failed: "+e.getMessage());}
             if(symbolOnly || audible){new File(getFilesDir(),audible?"chipsoft-audible-authority.json":"chipsoft-symbol-authority.json").delete();new File(getFilesDir(),"firmware/card-authorized.bin").delete();}
-            progress.cleanup(childExit,forcedTermination,usbRelease,protocolCleanup);
+            sessionCleanupConfirmed=nativeFirmware&&quit&&!forcedTermination&&"succeeded".equals(usbRelease)&&"succeeded".equals(protocolCleanup);
+            boolean cleanUserStop=nativeFirmware&&!vinCheck&&(cancelled||nativeStop.pending())&&!unexpectedDisconnect
+                &&sessionCleanupConfirmed&&Integer.valueOf(3).equals(childExit)&&TransportFailure.from(run)==null;
+            progress.cleanup(childExit,forcedTermination,usbRelease,protocolCleanup,cleanUserStop);
             // Read-only refusals end the native run; explain them and offer Full instead of a generic stop.
             // Offer the restart only after a confirmed USB release and a normal child exit.
             final PolicyBlock blocked=nativeFirmware&&!vinCheck&&!fullNative&&!seeds&&!keyStatus&&!symbolOnly&&!audible&&!cancelled&&!unexpectedDisconnect&&!forcedTermination&&"succeeded".equals(usbRelease)?PolicyBlock.scan(new File(run,"rust.log")):null;
             if(blocked!=null)log("POLICY_BLOCKED adapter=chipsoft service="+blocked.service+" can_id="+blocked.canId+" profile=Read vehicle_tx=false");
-            sessionCleanupConfirmed=nativeFirmware&&quit&&!forcedTermination&&"succeeded".equals(usbRelease)&&"succeeded".equals(protocolCleanup);
             // A policy stop or clean compatibility rejection already recorded the process exit; don't overwrite with CLEANUP_FAILED.
             if(!clean && !cancelled && !nativeStop.pending() && blocked==null && !sessionCleanupConfirmed){progress.finish(ConnectionAttempt.Outcome.FAILED,ConnectionAttempt.Reason.CLEANUP_FAILED);}
             if(vinCheck && identified==null && !cancelled){progress.finish(ConnectionAttempt.Outcome.FAILED,ConnectionAttempt.Reason.VIN_UNAVAILABLE);}
@@ -489,13 +491,14 @@ public final class ChipsoftUsbActivity extends Activity {
             if(!cleanRejection&&((!clean&&!cancelled&&!nativeStop.pending()&&blocked==null)||(vinCheck&&identified==null&&!cancelled)))showConnectionReport();
             if(nativeFirmware&&!vinCheck&&health!=null){
                 if(cleanRejection)health.endedCompatibility(compatibilityNotice);
+                else if(cleanUserStop)health.expectedStop();
                 else if(securityHandoff&&!unexpectedDisconnect&&!forcedTermination&&sessionCleanupConfirmed)health.expectedStop();
                 else if(unexpectedDisconnect||forcedTermination||!sessionCleanupConfirmed||childExit!=null&&childExit!=0&&blocked==null){String explanation=TransportFailure.from(run);boolean cleanupOnly=!unexpectedDisconnect&&(abort||!sessionCleanupConfirmed||Integer.valueOf(5).equals(childExit));health.endedFailure(run,cleanupOnly?"adapter_cleanup_failure":"vehicle_network_failure",unexpectedDisconnect?"Chipsoft USB disconnected. Changes not verified; check saved session.":explanation==null?"The native process or adapter cleanup did not finish successfully. Changes not verified; check saved session.":explanation,unexpectedDisconnect?"Chipsoft disconnected":cleanupOnly?"Adapter cleanup incomplete":"Session ended with a problem");}
                 else if(blocked!=null)health.expectedStop();
                 else health.expectedStop();
             }
             running.set(false);
-            final String endedMessage=cleanRejection?compatibilityNotice.title:blocked!=null?blocked.status():unexpectedDisconnect?"Chipsoft disconnected · Changes not verified; check saved session":(securityHandoff&&!unexpectedDisconnect&&!forcedTermination&&sessionCleanupConfirmed?"Chipsoft firmware closed for Security Access processing"+NativeSessionEnd.cleanupSuffix(usbRelease,protocolCleanup):NativeSessionEnd.message("Chipsoft",childExit,forcedTermination,cancelled||nativeStop.pending(),usbRelease,protocolCleanup));
+            final String endedMessage=cleanRejection?compatibilityNotice.title:blocked!=null?blocked.status():unexpectedDisconnect?"Chipsoft disconnected · Changes not verified; check saved session":(securityHandoff&&!unexpectedDisconnect&&!forcedTermination&&sessionCleanupConfirmed?"Chipsoft firmware closed for Security Access processing"+NativeSessionEnd.cleanupSuffix(usbRelease,protocolCleanup):NativeSessionEnd.message("Chipsoft",cleanUserStop?Integer.valueOf(0):childExit,forcedTermination,cancelled||nativeStop.pending(),usbRelease,protocolCleanup));
             if(lcdPump!=null)lcdPump.clearDirectory(run);
             runOnUiThread(()->{if(nativeFirmware&&!vinCheck&&!isDestroyed())finishNativePresentation(run,endedMessage);});
             if(blocked!=null)runOnUiThread(()->{if(!isDestroyed()&&!isFinishing()&&generation==vehicleGeneration)FullSessionPrompt.offer(this,blocked,this::restartInFullSession);});

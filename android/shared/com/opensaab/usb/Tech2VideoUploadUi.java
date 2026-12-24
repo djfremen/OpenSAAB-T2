@@ -34,6 +34,10 @@ final class Tech2VideoUploadUi {
                     .show();
             return;
         }
+        if (Tech2Video.isRecording()) {
+            Toast.makeText(activity, "Stop video before attaching a saved clip.", Toast.LENGTH_LONG).show();
+            return;
+        }
         if (uploading) {
             Toast.makeText(activity, "A video upload is already in progress.", Toast.LENGTH_SHORT).show();
             return;
@@ -41,7 +45,7 @@ final class Tech2VideoUploadUi {
         Tech2VideoStore store = new Tech2VideoStore(activity.getNoBackupFilesDir());
         WORKER.execute(() -> {
             try {
-                File[] files = store.clips();
+                File[] files = store.savedClips();
                 String[] labels = new String[files.length];
                 for (int i = 0; i < files.length; i++) {
                     labels[i] = Tech2VideoStore.label(files[i]) + " (" + Tech2VideoUpload.formatSize(files[i].length()) + ")";
@@ -86,44 +90,57 @@ final class Tech2VideoUploadUi {
                     .show();
             return;
         }
+        if (Tech2Video.isRecording()) {
+            Toast.makeText(activity, "Stop video before uploading a saved clip.", Toast.LENGTH_LONG).show();
+            return;
+        }
         if (uploading) {
             Toast.makeText(activity, "A video upload is already in progress.", Toast.LENGTH_SHORT).show();
             return;
         }
-        final File shareable;
-        final String clipLabel;
-        try {
-            shareable = new Tech2VideoStore(activity.getNoBackupFilesDir()).shareable(clip.getName());
-            Tech2VideoUpload.validateClipFile(shareable);
-            Tech2Video.validate(shareable);
-            clipLabel = Tech2VideoStore.label(shareable) + " (" + Tech2VideoUpload.formatSize(shareable.length()) + ")";
-        } catch (Tech2VideoUpload.UploadFailure failure) {
-            new AlertDialog.Builder(activity)
-                    .setTitle("Cannot upload video")
-                    .setMessage(failure.getMessage())
-                    .setPositiveButton("OK", null)
-                    .show();
-            return;
-        } catch (IOException | RuntimeException error) {
-            new AlertDialog.Builder(activity)
-                    .setTitle("Cannot upload video")
-                    .setMessage("This clip could not be verified as a finalized OpenSAAB MP4 recording.")
-                    .setPositiveButton("OK", null)
-                    .show();
-            return;
-        }
-
-        new AlertDialog.Builder(activity)
-                .setTitle("Upload private video to OpenSAAB?")
-                .setMessage("Report: " + reportId + "\nClip: " + clipLabel
-                        + "\n\nThis MP4 recording will be uploaded privately to OpenSAAB support storage for administrator review. "
-                        + "It is not posted publicly and expires automatically after " + Tech2VideoUpload.RETENTION_DAYS + " days."
-                        + "\n\nVIN privacy reminder: VINs are hidden by default, but if you tapped Show VIN while recording, "
-                        + "your VIN appears in this clip. Review the clip first if you are unsure."
-                        + "\n\nYour local copy stays on this device.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Upload video", (dialog, which) -> startUpload(activity, reportId, shareable, onAttached))
-                .show();
+        final String clipName = clip == null ? null : clip.getName();
+        final File noBackupDir = activity.getNoBackupFilesDir();
+        WORKER.execute(() -> {
+            File validated = null;
+            String label = null;
+            String validationError = null;
+            try {
+                File shareable = new Tech2VideoStore(noBackupDir).shareable(clipName);
+                Tech2VideoUpload.validateClipFile(shareable);
+                Tech2Video.validate(shareable);
+                validated = shareable;
+                label = Tech2VideoStore.label(shareable) + " (" + Tech2VideoUpload.formatSize(shareable.length()) + ")";
+            } catch (Tech2VideoUpload.UploadFailure failure) {
+                validationError = failure.getMessage();
+            } catch (IOException | RuntimeException error) {
+                validationError = "This clip could not be verified as a finalized OpenSAAB MP4 recording.";
+            }
+            final File readyFile = validated;
+            final String readyLabel = label;
+            final String err = validationError;
+            activity.runOnUiThread(() -> {
+                if (!live(activity)) return;
+                if (readyFile == null) {
+                    new AlertDialog.Builder(activity)
+                            .setTitle("Cannot upload video")
+                            .setMessage(err)
+                            .setPositiveButton("OK", null)
+                            .show();
+                    return;
+                }
+                new AlertDialog.Builder(activity)
+                        .setTitle("Upload private video to OpenSAAB?")
+                        .setMessage("Report: " + reportId + "\nClip: " + readyLabel
+                                + "\n\nThis MP4 recording will be uploaded privately to OpenSAAB support storage for administrator review. "
+                                + "It is not posted publicly and expires automatically after " + Tech2VideoUpload.RETENTION_DAYS + " days."
+                                + "\n\nVIN privacy reminder: VINs are hidden by default, but if you tapped Show VIN while recording, "
+                                + "your VIN appears in this clip. Review the clip first if you are unsure."
+                                + "\n\nYour local copy stays on this device.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Upload video", (dialog, which) -> startUpload(activity, reportId, readyFile, onAttached))
+                        .show();
+            });
+        });
     }
 
     private static void startUpload(Activity activity, String reportId, File clip, Runnable onAttached) {

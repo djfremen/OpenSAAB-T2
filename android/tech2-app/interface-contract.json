@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "opensaab-interface-1",
   "physical_tech2_ch340": {
-    "version": "0.3.0-dev.ch340.2",
+    "version": "0.3.0-beta.2",
     "label": "CH340 · Direct USB",
     "targets": [
       "android-arm64",
@@ -10,10 +10,10 @@
     ],
     "entry": "Physical Tech 2",
     "candidate": "1A86:7523, configuration 1, interface 0, bulk OUT 02 and IN 82, 32 bytes each.",
-    "consent": "Require one matching device, permission, explicit confirmation of an idle handheld and RS-232 cable, exclusive claim and revalidation. A USB ID cannot verify wiring or voltage levels.",
-    "scope": "Private read-only preview. 19200 8N1. No automatic fallback, FTDI retry, service access, card writes, reset or restore. Require a fresh selection after a device change.",
+    "consent": "Require one matching device, permission, explicit confirmation of an idle handheld and RS-232 cable, exclusive claim and revalidation. Disclose optional second entry frame after 2 s silence. A USB ID cannot verify wiring or voltage levels.",
+    "scope": "Read-only Physical Tech 2 serial support. 19200 8N1. At most one silent-entry retry between 2 s and 4 s if no UART byte arrives. No automatic fallback, service access, card writes, reset or restore. Require a fresh selection after a device change.",
     "setup": "Disable RTS/CTS before asserting DTR and RTS. Set short-packet bit above revision 27h. Force RX and TX enabled for 8N1 at 30h and newer. Preserve the older split line format.",
-    "result": "One entry, 18 validated reads, 714 bytes, warm exit acknowledgment and release. Confirm saved private bytes. Physical tests pending on each platform."
+    "result": "Entry (with optional single 2 s silent-entry retry), 18 validated reads, 714 bytes, warm exit acknowledgment and release. Verified on Android ARM64 dev build with one repinned CH340 cable and legacy Tech 2 (byte-identical to FTDI); macOS and exact release-binary verification tracked separately."
   },
   "slim_development": {
     "version": "0.3.0-dev.slim.1",
@@ -1080,6 +1080,73 @@
   },
   "experimental_adapter_tests": {
     "mongoose": {
+      "android_arm64_ibus_first": {
+        "version": "0.3.0-dev.mongoose.14",
+        "package": "com.opensaab.tech2.mongooseibus",
+        "entry": "Continue → Connect → I-Bus only · Read CIM or I-Bus → HS-CAN · Read CIM and T8. HS-only T8 and original card options remain separate.",
+        "transport": "Preserve .9 CDC board checks. Open 1801 and 1701 on pin 1 first. Apply observed channel selectors and minimal filters. Dual mode adds 0601 on pins 6/14 before reads. One CIM status request and at most one T8 identification per check. Close the SW pair via 1801, then HS if opened, then the device. No high-voltage wake, programming or security access.",
+        "privacy": "Private Reports pairs each run with an app-only MP4 and timestamped metadata, masked VIN by default. Record incomplete stages and video gaps. Retain separate sessions.",
+        "limits": "Physical results require correlated transmit completion and a matching reply. Reference captures used another adapter. Firmware and bootloader updates unavailable."
+      },
+      "android_arm64_readonly_trace": {
+        "version": "0.3.0-dev.mongoose.13",
+        "package": "com.opensaab.tech2.mongoosetrace",
+        "entry": "Continue → Connect → HS-CAN only · Read T8 or Compare HS-CAN → I-Bus. Direct read-only GM II entry, no general Full session or Security controls. The original Saab menus use HS-CAN only. Local key ON requires the separate ECM bench selection.",
+        "transport": "GM II CDC 1.1.10.0 with bootloader 1.1.8.0. Start with the .9 ISO 0601 T8 filter. Compare reads T8 1A9A once before and once after opening SW, then CIM status AA0101 once. No wake, security, configuration, reset or update.",
+        "privacy": "Session-local GM II handshake metadata, no VIN, USB payload or board serial in this trace. Standard private video and Show VIN remain available. The Trace button shows the latest session.",
+        "limits": "A USB receipt alone cannot pass. Unknown firmware and incomplete transactions stop the check. Original menus are HS-only. Physical performance tracked separately."
+      },
+      "android_arm64_staged": {
+        "version": "0.3.0-dev.mongoose.12",
+        "package": "com.opensaab.tech2.mongoosetrace",
+        "entry": "Continue → Mongoose · Read-only checks → Connect. Choose HS-CAN only, Compare HS-CAN → I-Bus, or the Saab 9.250 ECM menu. Local key ON is available only in the explicit ECM bench menu.",
+        "transport": "GM II CDC 1.1.10.0 with bootloader 1.1.8.0. Start with the .9 ISO 0601 T8 filter. Compare reads T8 1A9A once before and once after opening SW, then CIM status AA0101 once. No wake, security, configuration, reset or update.",
+        "privacy": "Session-local GM II handshake metadata, no VIN, USB payload or board serial in this trace. Standard private video and Show VIN remain available. The Trace button shows the latest session.",
+        "limits": "A USB receipt alone cannot pass. Unknown firmware and incomplete transactions stop the check. Original menus are HS-only. Physical performance tracked separately."
+      },
+      "android_arm64_vehicle_menus": {
+        "version": "0.3.0-dev.mongoose.11",
+        "package": "com.opensaab.tech2.mongoosemenus",
+        "entry": "Continue → Mongoose · HS-CAN + I-Bus → Connect → Read identification. The original menus open after GM II setup without an automatic T8 request.",
+        "security": "A verified live T8 VIN remains mandatory for collection and for matching imported data before any SPA / PAM session. User consent and response validation are unchanged.",
+        "transport": "Original 9.250 firmware. GM II CDC with physical ignition only. Distinct HS-CAN and I-Bus status codes and private startup summaries. No firmware update path.",
+        "privacy": "Stop video follows the foreground OpenSAAB screen. Saving video is shown only during finalization. VIN hidden by default with Show VIN.",
+        "limits": "Opening menus does not establish communication with a vehicle. No live security, Add or configuration qualification."
+      },
+      "android_arm64_vehicle": {
+        "version": "0.3.0-dev.mongoose.10",
+        "package": "com.opensaab.tech2.mongoosecar",
+        "entry": "Continue → Mongoose · HS-CAN + I-Bus → Connect. Select identification, Get security access or PAM. Confirm separately before permitting configuration and possible code clearing.",
+        "firmware": "Original Saab NAO 9.250 English. Security collection uses a disposable working copy. Validated import, manual Continue firmware and a fresh matching T8 VIN precede PAM configuration in the original menus.",
+        "transport": "GM II 18e1:0107 rev 1.10, firmware 1.1.10.0 and boot 1.1.8.0. Raw HS-CAN pins 6/14 at 500000 and single-wire I-Bus pin 1 at 33333. Physical CIM only.",
+        "limits": "Private preview. No adapter updater, ECU firmware download, automatic Add or simulated ignition. Vehicle qualification pending.",
+        "privacy": "VIN hidden by default with Show VIN and private in-app video. Security processing requires explicit consent."
+      },
+      "android_arm64_t8_bench": {
+        "version": "0.3.0-dev.mongoose.9",
+        "package": "com.opensaab.tech2.mongoose",
+        "entry": "Continue → Mongoose · ECM information · HS-CAN → select GM II if asked. For a standalone bench, explicitly select Simulate CIM key ON locally, then Connect.",
+        "firmware": "Saab NAO 9.250 English → Diagnostics → 2004 → Saab 9-3 Sport (9440) → F4 All → F1 ECU Information → ECM (15/36) → ENTER.",
+        "transport": "Android CDC data 18e1:0107 rev 1.10, firmware 1.1.10.0 and bootloader 1.1.8.0. Pins 6 and 14 at 500 kbit/s. Guest tester present and 19 ECM identification parameters only.",
+        "limits": "Local bench key is optional and never sent over USB. Only physical 7E8 replies can supply ECM data. No I-Bus, security, reset, programming, firmware update or live qualification.",
+        "privacy": "VIN hidden by default in the app and private video, with an explicit Show VIN control."
+      },
+      "macos_hs_bench": {
+        "version": "0.3.0-dev.mongoose.8",
+        "entry": "Versioned Apple silicon developer app opens the dedicated Mongoose connection test. No automatic connection.",
+        "workflow": "Check adapter opens and closes HS-CAN with zero vehicle requests. Read identification makes one T8 request in a fresh session. Stop cancels and waits for cleanup.",
+        "privacy": "Show VIN requires a validated response and release. Foreground-only recording masks the field even after disclosure. Local reports exclude raw payloads and VIN.",
+        "identity": "One 18E1:0107 USB ancestor with an Apple CDC callout. Firmware 1.1.10.0 or 1.2.8.0 and bootloader 1.1.8.0. Withhold unsupported combinations. Never install or update firmware.",
+        "limits": "Private HS-CAN bench preview only. Physical startup and T8 response require separate verification."
+      },
+      "windows_hs_bench": {
+        "version": "0.3.0-dev.mongoose.3",
+        "entry": "Versioned desktop shortcut opens the dedicated Mongoose connection test. No automatic request.",
+        "workflow": "Check adapter opens and releases HS-CAN without vehicle traffic. Read identification sends one 1A90 to the T8. Stop requests cancellation. Require validated reply and confirmed cleanup.",
+        "privacy": "VIN hidden by default. Show VIN is explicit and temporary. The local recorder redraws the VIN region and skips inactive frames. No raw VIN in saved reports.",
+        "identity": "18E1:0107 via Windows usbser. Additional firmware 1.1.10.0 with bootloader 1.1.8.0 is limited to Windows CDC HS sessions.",
+        "limits": "Targeted developer test only. No general guest transport or SW-CAN. See the separate Windows receipt."
+      },
       "scope": "Separate personal Android ARM64 Developer Preview 0.1.1-preview.3. Preserves startup, HS-CAN channel and one HS-CAN VIN; adds bounded I-Bus CIM ignition/VIN control and one captured high-voltage-wake comparison. DTCs, security processing/import and full original-firmware backend are unavailable.",
       "entry": "Fresh-launch Developer Preview welcome > Continue > Mongoose connection test; no diagnostic-card download. Installed name and main-window title read OpenSAAB 0.1.1-preview.3 ARM64 from packaged metadata.",
       "workflow": "Explicit USB permission and selected power/ignition context; Read I-Bus CIM without HV wake or Wake I-Bus and read CIM; finite fresh session with four/five vehicle transmit attempts respectively. Contributor sleep/ignition context is reported, never automatically proven. Stop, unplug and deadline trigger captured stop/channel/device/control/USB cleanup. Unique saved ZIPs are reviewed before the user chooses a share recipient.",
@@ -1087,8 +1154,8 @@
       "targets": {
         "android-arm64": "Personal 0.1.1-preview.3 candidate. Beta.1 four reviewed contributor startup/channel passes retained; beta.2 VIN and new I-Bus/wake physical qualification remain pending. Installed emulator evidence is scoped to simulated USB.",
         "android-arm32": "No packaged Mongoose connection test; no inherited hardware or interface qualification",
-        "windows-x64": "No packaged Mongoose connection test; no inherited hardware or interface qualification",
-        "macos-arm64": "No packaged Mongoose connection test; no inherited hardware or interface qualification",
+        "windows-x64": "0.3.0-dev.mongoose.3. Private Windows 10 x64 MongoosePro GM II bench preview. The installed Rust core passed T8 identification and reopen on HS-CAN at 500 kbit/s. The dedicated window passed its offline masking and recorder test. Interactive use and general Tech 2 workflows remain unverified.",
+        "macos-arm64": "0.3.0-dev.mongoose.8. Apple silicon HS-CAN bench preview. No inherited physical or interface qualification.",
         "macos-x86_64": "No packaged Mongoose connection test; no inherited hardware or interface qualification",
         "linux-x86_64": "No packaged Mongoose connection test; no inherited hardware or interface qualification",
         "ios-arm64": "No packaged Mongoose connection test; no inherited hardware or interface qualification"
@@ -1685,5 +1752,61 @@
       "linux-x86_64": "No binding or package; no inherited qualification",
       "ios-arm64": "No binding or package; no inherited qualification"
     }
+  },
+  "reviewed_video_sharing": {
+    "flow": [
+      "Saved videos",
+      "Review selected clip",
+      "Share video",
+      "Privacy confirmation",
+      "Choose app"
+    ],
+    "privacy": "Start with VINs hidden. Share only the selected finalized MP4 via a temporary read-only grant. Keep reports and logs separate. No automatic upload. Cancel keeps the local clip.",
+    "android": "Use the Android share sheet. Reject partial, missing, linked or unrelated files. Preserve playback and confirmed deletion on small displays.",
+    "preview": "0.3.0-dev.ogusb.2 is an isolated Android USB visibility and recording check. No vehicle sessions."
+  },
+  "ogusb_descriptor_preview": {
+    "version": "0.3.0-dev.ogusb.3",
+    "scope": "Isolated Android ARM64 USB preview only. Full application behavior unchanged.",
+    "observation": "Check USB lists one row per Android USB device, sorted by VID then PID. Use four uppercase hex digits per field. Retain unknown IDs and duplicates. A match is only a candidate.",
+    "privacy": "Collect only VID and PID from each device. Never request USB permission or open a device. Keep the vehicle disconnected and firmware unchanged.",
+    "review": "Report issue shows up to two checks from the same session in order, with UTC times and USB codes matching the in-app video. Review and share text and video separately."
+  },
+  "ogusb_serial_dice_preview": {
+    "version": "0.3.0-dev.ogusb.4",
+    "scope": "Private OG 9-3 Android ARM64 serial Chipsoft experiment. Existing J2534 and USB-only evidence remains separate.",
+    "actions": [
+      "Check USB",
+      "Start recording",
+      "Start video",
+      "Read DICE",
+      "Confirm and read",
+      "Stop",
+      "Report issue",
+      "Saved videos"
+    ],
+    "requirements": "One authorized 2015:0001 candidate with an ACM interface and bulk pair. Require foreground recording, local consent, readback and a validated handshake before the single identification request.",
+    "privacy": "Private Reports contains linked time-coded text and app-only video. Identity payload is discarded. Share separately after review.",
+    "limits": "Physical pin 7 is assumed. No firmware update, coding, diagnostic security access, pin 8 or automatic retries."
+  },
+  "ogusb_serial_dice_rx_preview": {
+    "version": "0.3.0-dev.ogusb.5",
+    "scope": "Standalone private OG 9-3 ARM64 Android Chipsoft 2015:0001 serial experiment.",
+    "actions": [
+      "Start recording",
+      "Start video",
+      "Read DICE",
+      "Bench only",
+      "Confirm bench",
+      "Confirm and read",
+      "Stop",
+      "Report issue",
+      "Share log",
+      "Saved videos",
+      "Share video"
+    ],
+    "behavior": "Require active app video and explicit consent. Bench only sends wake and StartCommunication. Separate vehicle confirmation permits one read-only identification after a valid DICE response. No retries, pin bridge, security access or firmware operations.",
+    "timing": "Prequeue eight IN requests. Space each byte by a nominal 10400 8N1 frame and 5 ms. Stop before the next transfer if the host timing guard fails. Electrical pulse and routing require independent measurement.",
+    "evidence": "Record start and end times, requested and returned counts, status, wait expiries, zero packets, transfer errors and teardown. Keep identity bytes hidden. The reviewed TXT and app-only MP4 have matching names and separate read-only grants."
   }
 }

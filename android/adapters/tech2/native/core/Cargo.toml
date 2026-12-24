@@ -1,6 +1,6 @@
 [package]
 name = "opensaab-tech2-companion"
-version = "0.3.0-dev.ch340.2"
+version = "0.3.0-beta.2"
 edition = "2021"
 rust-version = "1.93"
 license = "MPL-2.0"

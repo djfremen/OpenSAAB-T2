@@ -530,6 +530,8 @@ final class Tech2Video {
         if (live(a)) Toast.makeText(a, msg, Toast.LENGTH_LONG).show();
     }
 
+    static boolean isRecording() { return current != null; }
+
     static void library(Activity a) {
         if (!live(a)) return;
         if (current != null) { message(a, "Stop video before playing a saved clip."); return; }

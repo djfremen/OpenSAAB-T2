@@ -117,10 +117,10 @@ def provenance(base, pin):
         'source_application_version': base['application_version'],
         'source_revision': base['source_revision'],
         'capabilities': (
-            'Physical Tech 2 CH340 1A86:7523 read-only USB, FTDI and Keyspan verified-write protocol. Hardware pending.'
-            if base['application_version'].startswith('0.3.0-dev.ch340.')
+            'Physical Tech 2 CH340 1A86:7523 read-only USB (verified on one repinned Tech 2 cable in dev preview), FTDI and Keyspan verified-write protocol. Release-binary physical verification required.'
+            if base['application_version'].startswith('0.3.0-dev.ch340.') or is_release_companion(str(base.get('application_version', '')))
             else 'Physical Tech 2 canonical VerifiedWriteSession + read-only serial protocol. Exact-candidate physical verification required.'
-            if str(base.get('application_version', '')).startswith('0.3.0-dev.writeback.') or is_release_companion(str(base.get('application_version', '')))
+            if str(base.get('application_version', '')).startswith('0.3.0-dev.writeback.')
             else 'Private Physical Tech 2 read-only serial protocol. Physical verification pending.'
         ),
     }

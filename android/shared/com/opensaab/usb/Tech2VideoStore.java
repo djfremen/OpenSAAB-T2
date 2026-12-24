@@ -51,6 +51,12 @@ final class Tech2VideoStore {
         return Arrays.copyOf(saved, Math.min(saved.length, KEEP));
     }
 
+    // Read-only finalized clip listing. Safe even if another thread is recording a .partial file.
+    File[] savedClips() throws IOException {
+        File[] saved = list("\\.mp4");
+        return Arrays.copyOf(saved, Math.min(saved.length, KEEP));
+    }
+
     File begin(long epochMs) throws IOException {
         if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException();
         clips();

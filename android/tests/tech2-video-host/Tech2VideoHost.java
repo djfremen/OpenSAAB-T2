@@ -75,6 +75,9 @@ public final class Tech2VideoHost {
         rejected(() -> store.shareable("last-app-crash.json"), "Non-video");
         File ongoing = marker(store.begin(START));
         rejected(() -> store.shareable(ongoing.getName()), "Unfinished video");
+        File[] readOnlyList = store.savedClips();
+        check(readOnlyList.length == 1 && readOnlyList[0].equals(clips[0]), "Read-only list returned finalized clip");
+        preserved(ongoing);
         store.shareable(name);
         preserved(ongoing);
         File link = new File(ongoing.getParent(), ongoing.getName().replace(".partial",".mp4"));

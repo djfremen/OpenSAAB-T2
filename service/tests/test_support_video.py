@@ -22,10 +22,16 @@ class VideoStore:
     def put_object(self, **kw):
         if self.fail or (self.fail_video_put and kw['Key'].startswith('support-videos/')):
             raise RuntimeError('private storage detail')
+        if kw.get('IfNoneMatch') == '*' and kw['Key'] in self.objects:
+            raise FileExistsError('PreconditionFailed')
         body = kw['Body']
         data = body.read() if hasattr(body, 'read') else bytes(body)
         self.objects[kw['Key']] = (data, kw.get('Metadata', {}))
         self.modified[kw['Key']] = datetime.datetime.now(datetime.timezone.utc)
+
+    def delete_object(self, **kw):
+        self.objects.pop(kw['Key'], None)
+        self.modified.pop(kw['Key'], None)
 
     def head_object(self, **kw):
         if self.fail:
@@ -147,6 +153,50 @@ class SupportVideoUploadTests(unittest.TestCase):
         self.store.modified[key] = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=25)
         self.assertEqual(410, self.upload(clip).status_code)
 
+        # Missing LastModified fails closed -> 410 Gone
+        self.store.modified[key] = None
+        self.assertEqual(410, self.upload(clip).status_code)
+
+        # Fresh LastModified but old created_utc (resubmitted old report) fails closed -> 410 Gone
+        old_report = dict(self.report, created_utc='2025-01-01T00:00:00Z')
+        r_old = self.client.post(
+            '/api/support/reports',
+            json=old_report,
+            headers={'X-OpenSAAB-Consent': 'support-report-v1'},
+        )
+        self.assertEqual(201, r_old.status_code)
+        self.assertEqual(410, self.upload(clip, report_id=r_old.json()['report_id']).status_code)
+
+    def test_concurrent_race_returns_409_and_cleans_orphan(self):
+        winner = fake_mp4(b'mp42', b'winner-clip-bytes' * 32)
+        loser = fake_mp4(b'isom', b'loser-clip-bytes!' * 32)
+        loser_key = f"support-videos/v1/{self.report_id}/{hashlib.sha256(loser).hexdigest()[:16]}.mp4"
+        index_key = f'support-videos-index/v1/{self.report_id}.json'
+        orig_put = self.store.put_object
+        injected = {'done': False}
+
+        def racing_put(**kw):
+            # Simulate another worker winning the index lock right after loser uploads its MP4.
+            if kw['Key'] == index_key and kw.get('IfNoneMatch') == '*' and not injected['done']:
+                injected['done'] = True
+                winner_digest = hashlib.sha256(winner).hexdigest()
+                orig_put(
+                    Bucket='private-test-bucket',
+                    Key=index_key,
+                    Body=(
+                        '{"schema":1,"report_id":"' + self.report_id + '","video_id":"OSV-' + winner_digest[:16]
+                        + '","sha256":"' + winner_digest + '","size_bytes":' + str(len(winner))
+                        + ',"retention_days":30}'
+                    ).encode(),
+                    Metadata={},
+                )
+            return orig_put(**kw)
+
+        self.store.put_object = racing_put
+        r = self.upload(loser)
+        self.assertEqual(409, r.status_code)
+        self.assertNotIn(loser_key, self.store.objects)
+
     def test_size_limit_rejects_over_25_mib(self):
         # Declared Content-Length over 25 MiB is rejected before streaming
         oversized = fake_mp4(b'mp42', b'\x00' * (VIDEO_MAX_BYTES + 1))
@@ -170,7 +220,7 @@ class SupportVideoUploadTests(unittest.TestCase):
 
     def test_rate_limit(self):
         clip = fake_mp4()
-        for _ in range(3):
+        for _ in range(10):
             self.assertEqual(201, self.upload(clip).status_code)
         self.assertEqual(429, self.upload(clip).status_code)
 
