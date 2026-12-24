@@ -16,15 +16,25 @@ public final class SupportReportActivity extends androidx.fragment.app.FragmentA
     private ReportReviewModel review;
     private Button restoreReview;private TextView reportNotice;
     private LinearLayout receiptPanel;private TextView receiptText;
+    private Button attachReceiptVideo;private TextView receiptVideoStatus;
+    private String recentReportId;private Button attachRecentVideo;private TextView recentVideoStatus;
     public void onCreate(Bundle b){super.onCreate(b);review=new androidx.lifecycle.ViewModelProvider(this).get(ReportReviewModel.class);review.initialize(b==null?null:b.getString("review_id"),b==null?null:b.getString("review_hash"),b!=null&&b.getBoolean("review_open",false));if(b!=null){String name=b.getString("export_report");if(name!=null && name.matches("android_support_[a-f0-9-]+\\.zip"))pendingExport=new File(new File(getFilesDir(),"support-reports"),name);}ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(24,24,24,24);scroll.addView(root);root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(24,i.getSystemWindowInsetTop()+24,24,i.getSystemWindowInsetBottom()+24);return i;});
         TextView title=new TextView(this);title.setText("Report a problem");title.setTextSize(24);root.addView(title);
         receiptPanel=new LinearLayout(this);receiptPanel.setOrientation(LinearLayout.VERTICAL);root.addView(receiptPanel);
         receiptText=new TextView(this);receiptText.setTextIsSelectable(true);receiptText.setTextSize(20);receiptPanel.addView(receiptText);
+        receiptVideoStatus=new TextView(this);receiptVideoStatus.setTextIsSelectable(true);receiptVideoStatus.setVisibility(android.view.View.GONE);receiptPanel.addView(receiptVideoStatus);
+        attachReceiptVideo=new Button(this);attachReceiptVideo.setText("Attach private video");attachReceiptVideo.setOnClickListener(v->Tech2VideoUploadUi.chooseAndUpload(this,review.receipt,this::refreshVideoAttachments));receiptPanel.addView(attachReceiptVideo);
         Button copyReceipt=new Button(this);copyReceipt.setText("Copy receipt");copyReceipt.setOnClickListener(v->((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("OpenSAAB report receipt",review.receipt)));receiptPanel.addView(copyReceipt);
         Button done=new Button(this);done.setText("Done");done.setOnClickListener(v->finish());receiptPanel.addView(done);receiptPanel.setVisibility(android.view.View.GONE);
-        TextView info=new TextView(this);info.setText("Tell us what happened and what you expected. We’ll prepare app/device details, connection stages and failure reasons, recent adapter event counts, memory/storage information, bounded execution addresses, evidence availability and separate process/USB cleanup results. New firmware sessions also record a small set of CPU, memory and display-file timing samples to help investigate slowness. Review the report, then send it privately to OpenSAAB over the internet. No account or email app is needed. Reports are stored in our Cloudflare storage and available to the project administrator, not posted to GitHub. Reports stay until an administrator deletes them. Your description is included; remove anything private you do not want to send. You can also copy or save a report without sending it.\n\nRaw traffic, VIN, security data and screenshots are excluded. Please avoid entering private codes in your description.\n\nThis does not upload anything automatically.");root.addView(info);
+        TextView info=new TextView(this);info.setText("Tell us what happened and what you expected. We’ll prepare app/device details, connection stages and failure reasons, recent adapter event counts, memory/storage information, bounded execution addresses, evidence availability and separate process/USB cleanup results. New firmware sessions also record a small set of CPU, memory and display-file timing samples to help investigate slowness. Review the report, then send it privately to OpenSAAB over the internet. No account or email app is needed. Reports are stored in our Cloudflare storage and available to the project administrator, not posted to GitHub. Reports stay until an administrator deletes them. Your description is included; remove anything private you do not want to send. You can also copy or save a report without sending it.\n\nRaw traffic, VIN, security data and screenshots are excluded. Please avoid entering private codes in your description.\n\nAfter sending a report, you can optionally attach one private in-app MP4 video (up to 25 MiB, within 24 hours; expires after 30 days).\n\nThis does not upload anything automatically.");root.addView(info);
         try { JSONObject receipt=new JSONObject(new String(java.nio.file.Files.readAllBytes(new File(getFilesDir(),"last-support-upload.json").toPath()),java.nio.charset.StandardCharsets.UTF_8));
-            String number=receipt.optString("report_id","");if(number.matches("OS-[a-f0-9]{24}")){TextView previous=new TextView(this);previous.setText("Last sent report: "+number);previous.setTextIsSelectable(true);root.addView(previous);}
+            String number=receipt.optString("report_id","");if(number.matches("OS-[a-f0-9]{24}")){TextView previous=new TextView(this);previous.setText("Last sent report: "+number);previous.setTextIsSelectable(true);root.addView(previous);
+                recentReportId=Tech2VideoUpload.recentReportId(getFilesDir(),System.currentTimeMillis());
+                if(number.equals(recentReportId)){
+                    recentVideoStatus=new TextView(this);recentVideoStatus.setTextIsSelectable(true);recentVideoStatus.setVisibility(android.view.View.GONE);root.addView(recentVideoStatus);
+                    attachRecentVideo=new Button(this);attachRecentVideo.setText("Attach private video to "+number);attachRecentVideo.setOnClickListener(v->Tech2VideoUploadUi.chooseAndUpload(this,number,this::refreshVideoAttachments));root.addView(attachRecentVideo);
+                }
+            }
         }catch(Exception ignored){}
         description=new EditText(this);description.setHint("What were you doing when the problem happened?");description.setMinLines(3);description.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(1700)});root.addView(description);if(b==null&&getIntent().getBooleanExtra("health_report",false))description.setText("Emulation stopped or appeared unresponsive. What I was doing: ");
         TextView contextLabel=new TextView(this);contextLabel.setText("Where were you testing?");root.addView(contextLabel);
@@ -50,10 +60,35 @@ public final class SupportReportActivity extends androidx.fragment.app.FragmentA
         ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(description.getWindowToken(),0);description.clearFocus();
         review.prepare(reportDescription(description.getText().toString(),testContext.getSelectedItemPosition(),contact.getText().toString(),allowContact.isChecked()),SupportReports.notesProvided(description.getText().toString()));
     }
+    private void refreshVideoAttachments(){
+        if(receiptPanel!=null && !review.receipt.isEmpty()){
+            String attached=Tech2VideoUpload.attachedVideoId(getFilesDir(),review.receipt);
+            if(attached!=null){
+                receiptVideoStatus.setText("Private video attached: "+attached+" (expires in "+Tech2VideoUpload.RETENTION_DAYS+" days)");
+                receiptVideoStatus.setVisibility(android.view.View.VISIBLE);
+                attachReceiptVideo.setVisibility(android.view.View.GONE);
+            }else{
+                receiptVideoStatus.setVisibility(android.view.View.GONE);
+                attachReceiptVideo.setVisibility(android.view.View.VISIBLE);
+            }
+        }
+        if(recentReportId!=null && attachRecentVideo!=null){
+            String attached=Tech2VideoUpload.attachedVideoId(getFilesDir(),recentReportId);
+            if(attached!=null){
+                recentVideoStatus.setText("Private video attached: "+attached+" (expires in "+Tech2VideoUpload.RETENTION_DAYS+" days)");
+                recentVideoStatus.setVisibility(android.view.View.VISIBLE);
+                attachRecentVideo.setVisibility(android.view.View.GONE);
+            }else{
+                recentVideoStatus.setVisibility(android.view.View.GONE);
+                attachRecentVideo.setVisibility(android.view.View.VISIBLE);
+            }
+        }
+    }
     private void renderReportState(){
         if(prepare==null||isFinishing()||isDestroyed())return;
         receiptPanel.setVisibility(review.receipt.isEmpty()?android.view.View.GONE:android.view.View.VISIBLE);
         receiptText.setText("Report received by OpenSAAB\nReceipt: "+review.receipt);
+        refreshVideoAttachments();
         prepare.setEnabled(!review.busy);restoreReview.setEnabled(review.savedReviewAvailable()&&!review.busy);reportNotice.setText(review.notice);
         if(getSupportFragmentManager().isStateSaved())return;
         androidx.fragment.app.Fragment current=getSupportFragmentManager().findFragmentByTag(ReportReviewDialog.TAG);

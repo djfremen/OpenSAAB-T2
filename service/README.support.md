@@ -60,3 +60,24 @@ serializers with host-only OS fixtures and the shared Rust collector, then
 checks schema, intake parser and a confirmed in-memory storage round-trip.
 Native iOS dispatch has an additional host test. Host tests do not qualify
 installed applications, native libraries, adapters or vehicle workflows.
+
+## Private MP4 video attachments (support-videos/v1/)
+
+Consented in-app MP4 screen recordings can be attached to an already-submitted
+support report via `POST /api/support/reports/{report_id}/video` with headers
+`X-OpenSAAB-Consent: support-video-v1` and `Content-Type: video/mp4`.
+
+- **Limits:** 25 MiB maximum per clip, valid MP4 `ftyp` header required, max 1
+  clip per `report_id` (same-SHA-256 retry is idempotent; different clip returns
+  `409`), 24-hour attachment window from report upload (`410` afterward), and a
+  separate rate limit (3/hour per IP, 30/hour total).
+- **Streaming:** Incoming bytes stream through a 256 KiB `SpooledTemporaryFile`
+  directly to private R2 storage under `support-videos/v1/<report_id>/<sha16>.mp4`
+  with metadata sidecars under `support-videos-index/v1/<report_id>.json`.
+- **Admin access:** Authenticated administrators retrieve metadata at
+  `GET /api/admin/support/reports/{report_id}/video` and stream the MP4 from
+  `GET /api/admin/support/reports/{report_id}/video/download`. No public GET
+  route exists.
+- **30-day R2 retention:** Before exposing video upload in a public release,
+  configure a Cloudflare R2 bucket lifecycle rule on prefix `support-videos/v1/`
+  (and optionally `support-videos-index/v1/`) to expire objects after **30 days**.

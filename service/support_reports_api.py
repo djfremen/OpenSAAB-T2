@@ -6,10 +6,12 @@ import json
 import logging
 import re
 import secrets
+import tempfile
 import threading
 import time
 from collections import deque
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 MAX_BYTES = 65536
@@ -496,7 +498,27 @@ PROBE_PREFIX = 'support-probes/v1/'
 REJECTION_PREFIX = 'metrics/support-rejections/v1/'
 INDEX_PREFIX = 'support-index/v1/'
 SUBMISSION_PREFIX = 'support-submissions/v1/'
+VIDEO_PREFIX = 'support-videos/v1/'
+VIDEO_INDEX_PREFIX = 'support-videos-index/v1/'
 MANIFEST_KEY = 'support-manifests/v1/trusted.json'
+VIDEO_MAX_BYTES = 25 * 1024 * 1024
+VIDEO_WINDOW_SECONDS = 86400
+VIDEO_RETENTION_DAYS = 30
+VIDEO_BRANDS = frozenset({b'isom', b'iso2', b'mp41', b'mp42', b'avc1', b'M4V '})
+
+def _is_missing_object(exc):
+    if isinstance(exc, KeyError):
+        return True
+    resp = getattr(exc, 'response', None)
+    if isinstance(resp, dict):
+        code = str(resp.get('Error', {}).get('Code', ''))
+        status = resp.get('ResponseMetadata', {}).get('HTTPStatusCode')
+        if status == 404 or code in ('404', 'NoSuchKey', 'NotFound'):
+            return True
+    return False
+
+def _valid_mp4_header(header):
+    return len(header) >= 12 and header[4:8] == b'ftyp' and bytes(header[8:12]) in VIDEO_BRANDS
 
 def _utc_now():
     return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%fZ')
@@ -670,10 +692,12 @@ def _put_json(client, bucket_name, key, doc):
                       Metadata={'sha256': hashlib.sha256(body).hexdigest()})
 
 class Limits:
-    def __init__(self):
+    def __init__(self, per_client=10, total_limit=100):
         self.lock = threading.Lock()
         self.clients = {}
         self.total = deque()
+        self.per_client = per_client
+        self.total_limit = total_limit
     def accept(self, address):
         now = time.monotonic()
         with self.lock:
@@ -683,7 +707,7 @@ class Limits:
             q = self.clients.setdefault(address, deque())
             while q and q[0] < now - 3600:
                 q.popleft()
-            if len(q) >= 10 or len(self.total) >= 100:
+            if len(q) >= self.per_client or len(self.total) >= self.total_limit:
                 raise HTTPException(429, 'Please try sending later', headers={'Retry-After': '3600'})
             q.append(now)
             self.total.append(now)
@@ -692,6 +716,7 @@ def make_router(storage, bucket, admin_token, manifest_source=None, manifest_ttl
     router = APIRouter()
     limits = Limits()
     probe_limits = Limits()
+    video_limits = Limits(per_client=3, total_limit=30)
     cache = {'at': None, 'manifest': {}, 'status': 'unavailable'}
     cache_lock = threading.Lock()
 
@@ -826,6 +851,128 @@ def make_router(storage, bucket, admin_token, manifest_source=None, manifest_ttl
     async def upload(request: Request):
         return await receive(request)
 
+    def check_video_report(report_id):
+        client = configured()
+        try:
+            head = client.head_object(Bucket=bucket(), Key=REPORT_PREFIX + report_id + '.json')
+        except Exception as exc:
+            if _is_missing_object(exc):
+                raise HTTPException(404, 'Report not found') from None
+            raise HTTPException(503, 'Report storage is temporarily unavailable') from None
+        last_mod = head.get('LastModified')
+        if isinstance(last_mod, datetime.datetime):
+            if last_mod.tzinfo is None:
+                last_mod = last_mod.replace(tzinfo=datetime.timezone.utc)
+            age = (datetime.datetime.now(datetime.timezone.utc) - last_mod).total_seconds()
+            if age > VIDEO_WINDOW_SECONDS:
+                raise HTTPException(410, 'The 24-hour video upload window for this report has closed')
+
+    def save_video(report_id, digest, size, spool):
+        client = configured()
+        index_key = VIDEO_INDEX_PREFIX + report_id + '.json'
+        try:
+            existing = json.loads(client.get_object(Bucket=bucket(), Key=index_key)['Body'].read(MAX_BYTES + 1))
+        except Exception as exc:
+            if not _is_missing_object(exc):
+                raise HTTPException(503, 'Video storage was not confirmed; keep your local copy and retry') from None
+            existing = None
+        if isinstance(existing, dict):
+            if existing.get('sha256') == digest:
+                return {
+                    'stored': True,
+                    'already_stored': True,
+                    'report_id': report_id,
+                    'video_id': existing['video_id'],
+                    'size_bytes': existing['size_bytes'],
+                    'retention_days': existing.get('retention_days', VIDEO_RETENTION_DAYS),
+                }
+            raise HTTPException(409, 'A video is already attached to this report')
+        video_id = 'OSV-' + digest[:16]
+        video_key = VIDEO_PREFIX + report_id + '/' + digest[:16] + '.mp4'
+        meta = {
+            'schema': 1,
+            'report_id': report_id,
+            'video_id': video_id,
+            'sha256': digest,
+            'size_bytes': size,
+            'content_type': 'video/mp4',
+            'object_key': video_key,
+            'uploaded_utc': _utc_now(),
+            'retention_days': VIDEO_RETENTION_DAYS,
+        }
+        try:
+            client.put_object(
+                Bucket=bucket(),
+                Key=video_key,
+                Body=spool,
+                ContentLength=size,
+                ContentType='video/mp4',
+                Metadata={
+                    'sha256': digest,
+                    'report-id': report_id,
+                    'retention-days': str(VIDEO_RETENTION_DAYS),
+                },
+            )
+            stored = client.head_object(Bucket=bucket(), Key=video_key)
+            if stored.get('ContentLength') != size or stored.get('Metadata', {}).get('sha256') != digest:
+                raise RuntimeError('Storage verification failed')
+            _put_json(client, bucket(), index_key, meta)
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(503, 'Video storage was not confirmed; keep your local copy and retry') from None
+        return {
+            'stored': True,
+            'report_id': report_id,
+            'video_id': video_id,
+            'size_bytes': size,
+            'retention_days': VIDEO_RETENTION_DAYS,
+        }
+
+    @router.post('/api/support/reports/{report_id}/video', status_code=201)
+    async def upload_video(report_id: str, request: Request):
+        if not re.fullmatch(r'OS-[a-f0-9]{24}', report_id):
+            raise HTTPException(404, 'Report not found')
+        video_limits.accept(request.client.host if request.client else 'unknown')
+        if request.headers.get('X-OpenSAAB-Consent') != 'support-video-v1':
+            raise HTTPException(400, 'Review and confirm the video before sending')
+        if request.headers.get('content-type', '').split(';')[0].strip().lower() != 'video/mp4':
+            raise HTTPException(415, 'Expected an MP4 video')
+        cl = request.headers.get('content-length')
+        if cl is not None:
+            try:
+                declared = int(cl)
+            except ValueError:
+                raise HTTPException(400, 'Invalid Content-Length') from None
+            if declared < 12:
+                raise HTTPException(400, 'Expected an MP4 video')
+            if declared > VIDEO_MAX_BYTES:
+                raise HTTPException(413, 'Video exceeds the 25 MiB limit')
+        await run_in_threadpool(check_video_report, report_id)
+        hasher = hashlib.sha256()
+        header = bytearray()
+        size = 0
+        spool = tempfile.SpooledTemporaryFile(max_size=262144)
+        try:
+            async for chunk in request.stream():
+                if not chunk:
+                    continue
+                size += len(chunk)
+                if size > VIDEO_MAX_BYTES:
+                    raise HTTPException(413, 'Video exceeds the 25 MiB limit')
+                if len(header) < 12:
+                    header.extend(chunk[:12 - len(header)])
+                    if len(header) >= 12 and not _valid_mp4_header(header):
+                        raise HTTPException(400, 'Expected an MP4 video')
+                hasher.update(chunk)
+                spool.write(chunk)
+            if size < 12 or not _valid_mp4_header(header):
+                raise HTTPException(400, 'Expected an MP4 video')
+            spool.seek(0)
+            return await run_in_threadpool(save_video, report_id, hasher.hexdigest(), size, spool)
+        finally:
+            spool.close()
+
     @router.post('/api/admin/support/probes', status_code=201)
     async def probe(request: Request):
         require_admin(request)
@@ -908,6 +1055,63 @@ def make_router(storage, bucket, admin_token, manifest_source=None, manifest_ttl
         except Exception:
             submissions = None
         return {'index': index, 'submissions': submissions}
+
+    @router.get('/api/admin/support/reports/{report_id}/video')
+    def retrieve_video_meta(report_id: str, request: Request):
+        admin(request, report_id)
+        try:
+            body = configured().get_object(Bucket=bucket(), Key=VIDEO_INDEX_PREFIX + report_id + '.json')['Body'].read(MAX_BYTES + 1)
+            if len(body) > MAX_BYTES:
+                raise ValueError('Oversized stored object')
+            return json.loads(body)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            if _is_missing_object(exc):
+                raise HTTPException(404, 'Video unavailable') from None
+            raise HTTPException(503, 'Report storage is temporarily unavailable') from None
+
+    @router.get('/api/admin/support/reports/{report_id}/video/download')
+    def download_video(report_id: str, request: Request):
+        admin(request, report_id)
+        client = configured()
+        try:
+            meta = json.loads(client.get_object(Bucket=bucket(), Key=VIDEO_INDEX_PREFIX + report_id + '.json')['Body'].read(MAX_BYTES + 1))
+        except Exception as exc:
+            if _is_missing_object(exc):
+                raise HTTPException(404, 'Video unavailable') from None
+            raise HTTPException(503, 'Report storage is temporarily unavailable') from None
+        key = meta.get('object_key', '') if isinstance(meta, dict) else ''
+        video_id = meta.get('video_id', '') if isinstance(meta, dict) else ''
+        if not isinstance(key, str) or not key.startswith(VIDEO_PREFIX + report_id + '/') or not re.fullmatch(r'OSV-[a-f0-9]{16}', str(video_id)):
+            raise HTTPException(404, 'Video unavailable')
+        try:
+            obj = client.get_object(Bucket=bucket(), Key=key)
+        except Exception as exc:
+            if _is_missing_object(exc):
+                raise HTTPException(404, 'Video unavailable') from None
+            raise HTTPException(503, 'Report storage is temporarily unavailable') from None
+        body = obj['Body']
+        def stream():
+            try:
+                while True:
+                    chunk = body.read(65536)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                close = getattr(body, 'close', None)
+                if callable(close):
+                    close()
+        return StreamingResponse(
+            stream(),
+            media_type='video/mp4',
+            headers={
+                'Content-Disposition': f'attachment; filename="{video_id}.mp4"',
+                'Cache-Control': 'no-store',
+                'X-Content-Type-Options': 'nosniff',
+            },
+        )
 
     @router.get('/api/admin/support/reports/{report_id}')
     def retrieve(report_id: str, request: Request):

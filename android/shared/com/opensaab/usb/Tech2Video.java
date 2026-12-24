@@ -511,7 +511,7 @@ final class Tech2Video {
         });
     }
 
-    private static void validate(File path) throws IOException {
+    static void validate(File path) throws IOException {
         MediaExtractor reader = new MediaExtractor();
         try {
             reader.setDataSource(path.getAbsolutePath());
@@ -571,7 +571,7 @@ final class Tech2Video {
         preview.addView(video, new FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER));
         AlertDialog player = new AlertDialog.Builder(a).setTitle(Tech2VideoStore.label(clip))
                 .setView(preview).setPositiveButton("Done", null)
-                .setNegativeButton("Share video", (d,w) -> VideoShareProvider.confirm(a, clip))
+                .setNegativeButton("Share video", (d,w) -> shareOrUpload(a, clip))
                 .setNeutralButton("Delete video", (d,w) ->
                     new AlertDialog.Builder(a).setTitle("Delete this private video?")
                     .setMessage("Serial recordings, timings and card snapshots will be kept.")
@@ -596,5 +596,23 @@ final class Tech2Video {
         });
         video.setVideoPath(clip.getAbsolutePath());
         video.start();
+    }
+
+    private static void shareOrUpload(Activity a, File clip) {
+        String recent = Tech2VideoUpload.recentReportId(a.getFilesDir(), System.currentTimeMillis());
+        if (recent != null && Tech2VideoUpload.attachedVideoId(a.getFilesDir(), recent) == null) {
+            new AlertDialog.Builder(a).setTitle("Send private video")
+                    .setItems(new String[]{
+                            "Upload to OpenSAAB report " + recent,
+                            "Share via another app"
+                    }, (dialog, which) -> {
+                        if (which == 0) Tech2VideoUploadUi.confirmAndUpload(a, recent, clip, null);
+                        else VideoShareProvider.confirm(a, clip);
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            return;
+        }
+        VideoShareProvider.confirm(a, clip);
     }
 }
