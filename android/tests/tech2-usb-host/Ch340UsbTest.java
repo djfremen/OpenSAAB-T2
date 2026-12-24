@@ -29,7 +29,8 @@ public final class Ch340UsbTest {
     static final class Link extends UsbDeviceConnection {
         private final UsbManager usb;
         private byte[] pending;
-        private int step;
+        private int step, verifies;
+        private long entryTime;
         private boolean linesAttempted;
 
         Link(Cable cable, UsbManager usb, String test) {
@@ -86,11 +87,21 @@ public final class Ch340UsbTest {
         @Override public int bulkTransfer(UsbEndpoint ep, byte[] data, int n, int timeout) {
             check(step == 11 && !disabled && timeout > 0 && timeout <= 500);
             if (ep.getAddress() == 2) {
-                check(pending == null && writes < 20);
-                int offset = (writes - 1) * 40;
-                int count = writes == 0 || writes == 19 ? 1 : Math.min(40, 714 - offset);
-                if (writes == 0) check(Arrays.equals(data, new byte[]{(byte)0xef, 0x56, (byte)0x80, 0x3b}));
-                else if (writes == 19) check(Arrays.equals(data, new byte[]{(byte)0x8b, 0x56, 1, 0x1e}));
+                if ((test.equals("silent") || test.equals("silent entry")) && writes == 1 && verifies == 0) {
+                    check(Arrays.equals(data, new byte[]{(byte)0xef, 0x56, (byte)0x80, 0x3b})
+                            && System.nanoTime() - entryTime >= 2_000_000_000L);
+                    verifies++;
+                    writes++;
+                    return n;
+                }
+                int logical = writes - verifies;
+                check(pending == null && logical < 20);
+                int offset = (logical - 1) * 40;
+                int count = logical == 0 || logical == 19 ? 1 : Math.min(40, 714 - offset);
+                if (logical == 0) {
+                    check(Arrays.equals(data, new byte[]{(byte)0xef, 0x56, (byte)0x80, 0x3b}));
+                    entryTime = System.nanoTime();
+                } else if (logical == 19) check(Arrays.equals(data, new byte[]{(byte)0x8b, 0x56, 1, 0x1e}));
                 else {
                     check(n == 8 && data[0] == (byte)0x81 && data[2] == 0x0f && data[3] == 0x2e);
                     check(data[4] == (byte)(offset >> 8) && data[5] == (byte)offset && data[6] == count);
@@ -98,17 +109,17 @@ public final class Ch340UsbTest {
                 pending = new byte[count + 3];
                 pending[0] = data[0];
                 pending[1] = (byte)(0x55 + count);
-                if (writes == 0) pending[2] = 1;
-                else if (writes != 19)
+                if (logical == 0) pending[2] = 1;
+                else if (logical != 19)
                     for (int i = 0; i < count; i++) pending[i+2] = (byte)(offset + i);
                 for (int i = 0; i < count + 2; i++) pending[count+2] -= pending[i];
-                if (test.equals("bad exit") && writes == 19) pending[count+2]++;
+                if (test.equals("bad exit") && logical == 19) pending[count+2]++;
                 writes++;
                 return n;
             }
             check(ep.getAddress() == 0x82 && n == 32 && pending != null);
             if (test.equals("detached")) { usb.devices.clear(); return -1; }
-            if (test.equals("silent")) {
+            if (test.equals("silent") || (test.equals("silent entry") && verifies == 0)) {
                 try { Thread.sleep(100); } catch (InterruptedException e) { throw new AssertionError(e); }
                 return -1;
             }
@@ -139,10 +150,12 @@ public final class Ch340UsbTest {
         read.exchange.enable(VERSION, CH, read.trace.id());
         File dir = new File(root, "ch340-" + test);
         read.run(new Tech2UsbPort(usb, d, read), dir, (n, fixture) -> check(!fixture));
-        boolean success = test.equals("modern") || test.equals("rev27") || test.equals("rev28") || test.equals("legacy") || test.equals("no status endpoint");
+        boolean success = test.equals("modern") || test.equals("rev27") || test.equals("rev28")
+                || test.equals("legacy") || test.equals("no status endpoint") || test.equals("silent entry");
         check(read.deliver(true) == success);
         String trace = read.trace.finish(read, success);
-        check(trace.contains("CH340") && !trace.contains("VERIFY_TX") && !trace.contains("STATUS_ONLY"));
+        boolean expectVerify = test.equals("silent") || test.equals("silent entry");
+        check(trace.contains("CH340") && trace.contains("VERIFY_TX") == expectVerify && !trace.contains("STATUS_ONLY"));
         if (success) {
             check(trace.contains("CH340_REVISION ") && trace.contains("CH340_INITIAL_LINE 0"));
             check(trace.indexOf("CH340_FLOW_OFF 0") > trace.indexOf("CH340_INITIAL_LINE 0"));
@@ -165,11 +178,12 @@ public final class Ch340UsbTest {
                 check(!link.linesAttempted && link.writes == 0 && !trace.contains("CH340_FLOW_OFF"));
                 break;
             case "open failure": case "short status": check(link.disabled && link.writes == 0); break;
-            case "silent": case "detached": check(!read.exited && link.writes == 1); break;
+            case "silent": check(!read.exited && link.writes == 2 && link.verifies == 1); break;
+            case "detached": check(!read.exited && link.writes == 1 && link.verifies == 0); break;
             case "bad exit": check(read.received == 714 && !read.exited); break;
             case "close failure": case "release error": check(!read.released && read.exited); break;
             default:
-                check(success && link.writes == 20 && read.released && read.exited);
+                check(success && link.writes == (test.equals("silent entry") ? 21 : 20) && read.released && read.exited);
                 check(read.savedFile.getName().startsWith("USB-ch340-"));
                 byte[] data = Files.readAllBytes(read.savedFile.toPath());
                 check(data.length == 714);
@@ -190,7 +204,7 @@ public final class Ch340UsbTest {
                 "flow failure", "no status endpoint", "unsupported",
                 "duplicate", "permission", "busy", "handle mismatch", "wrong product",
                 "wrong packet size", "wrong endpoint", "cancel setup", "open failure", "short status",
-                "close failure", "release error", "detached", "bad exit", "silent"}) {
+                "close failure", "release error", "detached", "bad exit", "silent", "silent entry"}) {
             try { run(root, test); }
             catch (Throwable e) { throw new AssertionError(test, e); }
             System.out.println("PASS CH340 " + test);

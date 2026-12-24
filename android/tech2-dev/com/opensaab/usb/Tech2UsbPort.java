@@ -314,7 +314,7 @@ final class Tech2UsbPort implements Tech2Port {
         require(ready && allowed(data), "Unexpected serial request");
         transmit(data, false);
         sent++;
-        if (sent == 1 && adapter == Tech2Cable.FTDI && Arrays.equals(data, ENTER)) {
+        if (sent == 1 && (adapter == Tech2Cable.FTDI || adapter == Tech2Cable.CH340) && Arrays.equals(data, ENTER)) {
             entrySentNs = System.nanoTime();
             silentEntry = true;
         } else {
@@ -346,7 +346,8 @@ final class Tech2UsbPort implements Tech2Port {
     // NoMoreGlobal's second entry frame, only when no UART byte has arrived during initial ENTER.
     // Disabled completely in write mode once ENTER has been followed by any other command.
     @Override public void onIdle() throws IOException {
-        if (!ready || !silentEntry || !statusOnly || sent != 1
+        boolean idleReady = adapter == Tech2Cable.CH340 || statusOnly;
+        if (!ready || !silentEntry || !idleReady || sent != 1
                 || System.nanoTime() - entrySentNs < VERIFY_AFTER_NS) return;
         silentEntry = false;
         transmit(ENTER.clone(), true);
