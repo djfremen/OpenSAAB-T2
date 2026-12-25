@@ -107,6 +107,14 @@ final class Tech2Console {
         switch (event) {
             case START: return "DEBUG [Timing] Timing collection started";
             case OPEN: return "INFO [Link] Opening transport";
+            case USB_OPENED: return "DEBUG [USB] Device handle opened";
+            case DESCRIPTOR_OK: return "DEBUG [USB] Adapter identity confirmed";
+            case CONFIG_ACTIVE:
+                return count >= 0 && count <= 255
+                        ? "DEBUG [USB] Active USB configuration " + count
+                        : "WARN [USB] USB configuration value out of range";
+            case CLAIM_BUSY: return "WARN [USB] Interface in use · requesting control";
+            case CLAIM_FORCED: return "INFO [USB] Previous interface owner detached";
             case CLAIM: return "DEBUG [USB] Interface claimed";
             case CH340_REVISION: case CH340_INITIAL_LINE:
                 if (count < 0 || count > 255) return "WARN [USB] CH340 value out of range";
@@ -137,6 +145,15 @@ final class Tech2Console {
             case LINE_ERROR: return "ERROR [USB] Serial line error";
             case SHORT_TX: return "ERROR [USB] Incomplete transfer";
             case DEVICE_CHANGED: return "WARN [USB] Check the selected adapter";
+            case OPEN_FAILED_PROFILE: return "ERROR [USB] Unexpected USB interface layout";
+            case OPEN_FAILED_HANDLE: return "ERROR [USB] Android returned no USB handle";
+            case OPEN_FAILED_DESCRIPTOR: return "ERROR [USB] USB descriptor check failed";
+            case OPEN_FAILED_CONFIG: return "ERROR [USB] USB configuration check failed";
+            case OPEN_FAILED_CLAIM: return "ERROR [USB] USB interface still busy";
+            case OPEN_FAILED_SETUP:
+                return count >= 1 && count <= 16
+                        ? "ERROR [USB] Adapter setup failed at step " + count
+                        : "ERROR [USB] Adapter setup failed";
             case SAVE_VERIFIED: return "INFO [Storage] Private copy verified";
             case SAVE_FAILED: return "ERROR [Storage] Could not save or verify the read";
             case CANCELLED: return Note.STOPPED.message;

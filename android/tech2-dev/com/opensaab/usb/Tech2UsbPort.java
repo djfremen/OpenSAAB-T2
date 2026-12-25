@@ -170,17 +170,30 @@ final class Tech2UsbPort implements Tech2Port {
         UsbConfiguration cfg = inspect(device);
         link = manager.openDevice(device);
         require(link != null, "USB open failed");
+        if (trace != null) trace.event(Tech2Trace.Event.USB_OPENED, 1);
         // Bind the opened handle to the selected profile before any vendor-specific request.
         byte[] raw = link.getRawDescriptors();
         require(raw != null && raw.length >= 18 && raw[0] == 18 && raw[1] == 1
                 && word(raw, 8) == device.getVendorId() && word(raw, 10) == device.getProductId(),
                 "Opened USB device does not match");
+        if (trace != null) trace.event(Tech2Trace.Event.DESCRIPTOR_OK, 1);
         current();
-        if (activeConfiguration() != cfg.getId()) {
-            require(link.setConfiguration(cfg) && activeConfiguration() == cfg.getId(),
+        int activeCfg = activeConfiguration();
+        if (activeCfg != cfg.getId()) {
+            require(link.setConfiguration(cfg) && (activeCfg = activeConfiguration()) == cfg.getId(),
                     "USB configuration change unconfirmed");
         }
+        if (trace != null) trace.event(Tech2Trace.Event.CONFIG_ACTIVE, activeCfg);
         claimed = link.claimInterface(intf, false);
+        if (!claimed) {
+            if (trace != null) trace.event(Tech2Trace.Event.CLAIM_BUSY, 0);
+            if (adapter == Tech2Cable.FTDI) {
+                if (cancelled.getAsBoolean()) throw new InterruptedIOException();
+                current();
+                claimed = link.claimInterface(intf, true);
+                if (claimed && trace != null) trace.event(Tech2Trace.Event.CLAIM_FORCED, 1);
+            }
+        }
         require(claimed, "USB interface busy");
         if (trace != null) trace.event(Tech2Trace.Event.CLAIM, 1);
         current();
@@ -197,14 +210,14 @@ final class Tech2UsbPort implements Tech2Port {
         } else if (adapter == Tech2Cable.CH340) {
             configureCh340();
         } else {
-            ftdi(0, 0, 1);       // Reset
-            ftdi(3, 0x809c, 0);  // 19200 baud
-            ftdi(4, 8, 1);       // 8N1
-            ftdi(2, 0, 1);       // No flow control
-            ftdi(9, 2, 1);       // 2 ms latency
-            ftdi(1, 0x303, 1);   // Assert DTR and RTS
-            ftdi(0, 1, 1);       // Purge RX
-            ftdi(0, 2, 1);       // Purge TX
+            ftdiStep(1, 0, 0, 1);       // Reset
+            ftdiStep(2, 3, 0x809c, 0);  // 19200 baud
+            ftdiStep(3, 4, 8, 1);       // 8N1
+            ftdiStep(4, 2, 0, 1);       // No flow control
+            ftdiStep(5, 9, 2, 1);       // 2 ms latency
+            ftdiStep(6, 1, 0x303, 1);   // Assert DTR and RTS
+            ftdiStep(7, 0, 1, 1);       // Purge RX
+            ftdiStep(8, 0, 2, 1);       // Purge TX
         }
         current();
         ready = true;
@@ -258,6 +271,11 @@ final class Tech2UsbPort implements Tech2Port {
     private void ftdi(int code, int value, int index) throws IOException {
         require(link.controlTransfer(0x40, code, value, index, null, 0, TRANSFER_MS) == 0,
                 "FTDI control transfer failed");
+    }
+
+    private void ftdiStep(int step, int code, int value, int index) throws IOException {
+        require(link.controlTransfer(0x40, code, value, index, null, 0, TRANSFER_MS) == 0,
+                "FTDI setup step " + step);
     }
 
     private static boolean validChecksum(byte[] data) {

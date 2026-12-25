@@ -119,6 +119,7 @@ public final class Tech2WriteHostTest {
         int pollCount;
         int writesSeen;
         int lastPrepEndAddr;
+        boolean failOpen;
         int failReceiveAfterCount = -1;
         int receiveCalls;
         Runnable onEraseSent;
@@ -131,7 +132,10 @@ public final class Tech2WriteHostTest {
             this.clock = clock;
         }
 
-        @Override public void open() { opened = true; }
+        @Override public void open() throws IOException {
+            opened = true;
+            if (failOpen) throw new IOException("USB interface busy");
+        }
         @Override public void close() { closed = true; }
 
         @Override public void send(byte[] cmd) throws IOException {
@@ -453,7 +457,29 @@ public final class Tech2WriteHostTest {
             check(Arrays.equals(port.flash, pre), "Card flash untouched on PreRead USB IOException");
             System.out.println("PASS 9: Mid-PreRead USB IOException transitions to Failed and sends/confirms warm exit");
         }
-        System.out.println("ALL 9 WRITEBACK HOST INTEGRATION SCENARIOS PASSED");
+
+        // 10. Open failure must still call port.close() so USB handles never leak (both write & exit-only)
+        {
+            AtomicLong clock = new AtomicLong(1000);
+            FakeTech2Port port = new FakeTech2Port(pre, true, clock);
+            port.failOpen = true;
+            Tech2WriteJournal journal = new Tech2WriteJournal(new File(tmpRoot, "open-fail"));
+            Tech2Write w = new Tech2Write(Tech2Write.Mode.AUTO_SECURITY, port, journal, clock::get,
+                    pre, post, null, false, true, null);
+            Tech2Write.Result r = w.execute();
+            check(!r.ok && port.closed && r.usbReleased && "USB interface busy".equals(r.error),
+                    "Write open failure must close port handle cleanly");
+
+            FakeTech2Port exitPort = new FakeTech2Port(pre, true, clock);
+            exitPort.failOpen = true;
+            Tech2Write exitW = new Tech2Write(Tech2Write.Mode.EXIT_DOWNLOAD_MODE, exitPort, journal, clock::get,
+                    null, null, null, false, false, null);
+            Tech2Write.Result er = exitW.execute();
+            check(!er.ok && exitPort.closed && er.usbReleased && "USB interface busy".equals(er.error),
+                    "Exit-only open failure must close port handle cleanly");
+            System.out.println("PASS 10: Write and Exit-only open failures still close USB handles cleanly");
+        }
+        System.out.println("ALL 10 WRITEBACK HOST INTEGRATION SCENARIOS PASSED");
     }
 }
 '''

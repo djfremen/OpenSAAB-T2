@@ -322,7 +322,7 @@ final class Tech2Write {
             return executeExitOnly();
         }
         long startMs = clockMs.getAsLong();
-        boolean opened = false;
+        boolean openAttempted = false;
         boolean usbReleased = false;
         boolean inSessionRestored = false;
         Tech2WriteJournal.Record journalRec = null;
@@ -335,8 +335,8 @@ final class Tech2Write {
         boolean warmExitAttempted = false;
         try {
             emitPhase("Opening physical Tech 2…", 0, false, mode.name());
+            openAttempted = true;
             port.open();
-            opened = true;
 
             byte[] resp = startNativeSession(0);
             int phase = resp[0] & 0xff;
@@ -487,7 +487,7 @@ final class Tech2Write {
         } finally {
             outcome = safeGetOutcome(Math.max(0L, clockMs.getAsLong() - startMs));
             try { Tech2Native.writeStep(0, EMPTY, 0); } catch (IOException ignored) {}
-            if (opened) {
+            if (openAttempted) {
                 try {
                     port.close();
                     usbReleased = true;
@@ -531,12 +531,12 @@ final class Tech2Write {
     }
 
     private Result executeExitOnly() {
-        boolean opened = false, exitConfirmed = false, usbReleased = false;
+        boolean openAttempted = false, exitConfirmed = false, usbReleased = false;
         String error = null;
         try {
             emitPhase("Sending warm exit to physical Tech 2…", 0, false, "8B 56 01 1E");
+            openAttempted = true;
             port.open();
-            opened = true;
             port.send(EXIT_WARM.clone());
             long deadline = clockMs.getAsLong() + 5_000;
             ByteArrayOutputStream acc = new ByteArrayOutputStream(4);
@@ -552,7 +552,7 @@ final class Tech2Write {
         } catch (IOException e) {
             error = e.getMessage();
         } finally {
-            if (opened) {
+            if (openAttempted) {
                 try { port.close(); usbReleased = true; }
                 catch (IOException e) { if (error == null) error = e.getMessage(); }
             }

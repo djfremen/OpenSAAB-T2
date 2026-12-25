@@ -87,8 +87,9 @@ public class UsbDeviceConnection {
     private final UsbDevice d;
     private final UsbManager manager;
     public final String test;
-    public int writes, releases, closes, config, idle;
+    public int writes, releases, closes, config, idle, forceClaims;
     public boolean disabled;
+    private boolean normalClaimFailed;
     private byte[] command;
     private int configSet;
     private int verifies;
@@ -117,7 +118,11 @@ public class UsbDeviceConnection {
     }
     public int controlTransfer(int type,int code,int value,int index,byte[] b,int n,int timeout) {
         if (timeout < 1 || timeout > 500) throw new AssertionError();
-        if (type == 0x80 && code == 8) { b[0] = (byte)config; return 1; }
+        if (type == 0x80 && code == 8) {
+            if (test.equals("config read error")) return -1;
+            b[0] = (byte)config;
+            return 1;
+        }
         if (d.key || type != 0x40 || n != 0) throw new AssertionError();
         if (code == 1 && value == 0x300) {
             disabled = true;
@@ -131,8 +136,17 @@ public class UsbDeviceConnection {
         return true;
     }
     public boolean claimInterface(UsbInterface intf, boolean force) {
-        if (force || config != d.cfg.getId()) throw new AssertionError();
-        return !test.equals("busy");
+        if (config != d.cfg.getId()) throw new AssertionError();
+        if (force) {
+            if (d.key || !normalClaimFailed) throw new AssertionError();
+            forceClaims++;
+            return test.equals("busy force ok");
+        }
+        if (test.equals("busy") || test.equals("busy force ok")) {
+            normalClaimFailed = true;
+            return false;
+        }
+        return true;
     }
     public boolean releaseInterface(UsbInterface intf) { releases++; return !test.equals("release error"); }
     public void close() { closes++; }
@@ -276,6 +290,7 @@ public final class DirectUsbTest {
             case "no permission": m.permitted = false; break;
             case "missing endpoint": d.cfg.intf.addresses = new int[]{2}; break;
             case "duplicate endpoint": d.cfg.intf.addresses = new int[]{2,0x81,0x81}; break;
+            case "open null": m.link = null; break;
         }
         Tech2Read read = new Tech2Read(Tech2Read.Route.USB, key ? Tech2Cable.KEYSPAN : Tech2Cable.FTDI);
         m.cancel = read::cancel;
@@ -312,7 +327,7 @@ public final class DirectUsbTest {
         if (test.equals("late cancel")) read.cancel();
         if (test.equals("lost stage")) check(dir.listFiles()[0].delete());
         boolean ok = test.equals("complete") || test.equals("idle") || test.equals("silent entry")
-                || test.equals("split entry") || test.startsWith("card ");
+                || test.equals("split entry") || test.equals("busy force ok") || test.startsWith("card ");
         check(read.deliver(!test.equals("late switch")) == ok);
         check(!read.deliver(true));
         check((read.digest != null) == ok);
@@ -329,6 +344,21 @@ public final class DirectUsbTest {
             if (test.equals("duplicate entry")) check(trace.contains("EXTRA_DATA"));
             if (test.equals("bad entry")) check(trace.contains("CHECKSUM"));
             if (test.equals("silent entry")) check(trace.contains("STATUS_ONLY"));
+            if (test.equals("busy")) {
+                check(trace.contains("CLAIM_BUSY") && trace.contains("OPEN_FAILED_CLAIM") && !trace.contains("CLAIM_FORCED"));
+                check(c.forceClaims == (key ? 0 : 1));
+            }
+            if (test.equals("busy force ok")) {
+                check(!key && c.forceClaims == 1 && trace.contains("CLAIM_BUSY")
+                        && trace.contains("CLAIM_FORCED") && trace.contains("CLAIM 1"));
+            }
+            if (test.equals("open null")) check(trace.contains("OPEN_FAILED_HANDLE"));
+            if (test.equals("handle mismatch")) check(trace.contains("OPEN_FAILED_DESCRIPTOR"));
+            if (test.equals("configuration mismatch") || test.equals("config read error"))
+                check(trace.contains("OPEN_FAILED_CONFIG"));
+            if (test.equals("setup error")) check(trace.contains("OPEN_FAILED_SETUP"));
+            if (test.equals("missing endpoint") || test.equals("duplicate endpoint"))
+                check(trace.contains("OPEN_FAILED_PROFILE"));
             if (test.equals("exit error")) check(read.received == 714 && !trace.contains("SAVE_VERIFIED"));
             if (ok) {
                 check(trace.indexOf("CHUNK_VALID 714") < trace.indexOf("EXIT_TX"));
@@ -355,7 +385,9 @@ public final class DirectUsbTest {
             case "missing": case "ambiguous": case "wrong model": case "path changed":
             case "no permission": case "missing endpoint": case "duplicate endpoint":
                 check(m.opens == 0 && c.closes == 0 && c.writes == 0); break;
-            case "busy": case "handle mismatch": case "configuration mismatch":
+            case "open null":
+                check(m.opens == 1 && c.closes == 0 && c.writes == 0); break;
+            case "busy": case "handle mismatch": case "configuration mismatch": case "config read error":
                 check(c.writes == 0 && c.closes == 1 && c.releases == 0); break;
             default:
                 check(c.closes == 1 && c.releases == 1 && c.disabled);
@@ -598,14 +630,14 @@ public final class DirectUsbTest {
             for (String action : new String[]{"read", "disconnect", "expire"})
                 manualConnection(new File(args[0]), key, action);
             for (String test : new String[]{"missing","ambiguous","wrong model","path changed",
-                    "no permission","missing endpoint","duplicate endpoint","handle mismatch",
-                    "configuration mismatch","busy","setup error","command gate","unplug",
+                    "no permission","missing endpoint","duplicate endpoint","open null","handle mismatch",
+                    "configuration mismatch","config read error","busy","busy force ok","setup error","command gate","unplug",
                     "short transmit","line error","exit error","disable error","release error",
                     "cancel","late cancel","late switch","idle","complete","bad store","lost stage",
                     "bad entry","duplicate entry","corrupt final","card initial","card pre","card post",
                     "split entry","cancel before exit","stop verifying","verify failed","no ack","silent entry"}) {
                 if (key && (test.equals("verify failed") || test.equals("no ack") || test.equals("silent entry")
-                        || test.equals("stop verifying"))) continue;
+                        || test.equals("stop verifying") || test.equals("busy force ok"))) continue;
                 String name = (key ? "Keyspan " : "FTDI ") + test;
                 try { scenario(new File(args[0]), key, test); }
                 catch (Throwable e) { throw new AssertionError(name, e); }
