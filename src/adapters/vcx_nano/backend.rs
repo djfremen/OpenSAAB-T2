@@ -163,6 +163,7 @@ impl Bridge {
             let mut opened = [false; 2];
             let started_at = Instant::now();
             let mut rx = 0u64;
+            let mut ignored_rx = 0u64;
             let mut ledger = if full_native {
                 TxLedger::with_full_native()
             } else {
@@ -188,32 +189,51 @@ impl Bridge {
                 .map_err(|e| e.to_string())?;
                 // Log before decoding so a rejected/short adapter reply is
                 // retained alongside the original CANdi request.
-                let event = crate::nano_native::receive(frame)?;
-                events
-                    .try_send(event)
-                    .map_err(|_| "Native RX event queue full/closed".to_string())
+                match crate::nano_native::receive_classified(frame)? {
+                    crate::nano_native::RxOutcome::Event(event) => events
+                        .try_send(event)
+                        .map_err(|_| "Native RX event queue full/closed".to_string()),
+                    crate::nano_native::RxOutcome::Ignored(kind) => {
+                        ignored_rx = ignored_rx.saturating_add(1);
+                        if ignored_rx <= 8 {
+                            println!("NATIVE_USB_RX_IGNORED kind={kind} count={ignored_rx}");
+                        }
+                        if ignored_rx > 10_000 {
+                            return Err("Nano ignored RX budget exceeded".into());
+                        }
+                        Ok(())
+                    }
+                }
             };
             let result = (|| -> Result<(), String> {
                 if cancelled.load(Ordering::Relaxed) {
                     return Err("Native USB cancelled before initialization".into());
                 }
-                let identity_reply = client.exchange(&Frame::command(0x8c, &[]), &mut |frame| {
-                    if frame.header[2] == 0 {
-                        Err("Unexpected CAN before Nano initialization".into())
-                    } else {
-                        Ok(())
-                    }
-                })?;
+                let identity_reply = client.identify_with_retry(
+                    &Frame::command(0x8c, &[]),
+                    Duration::from_millis(750),
+                    Duration::from_millis(1000),
+                    Duration::from_secs(3),
+                    &|| cancelled.load(Ordering::Relaxed),
+                    &mut |frame| {
+                        if frame.header[2] == 0 {
+                            Err("Unexpected CAN before Nano initialization".into())
+                        } else {
+                            Ok(())
+                        }
+                    },
+                )?;
                 let mut startup = init_handshake::Progress::default();
                 let info=crate::nano_usb::identity(&identity_reply)?;
                 diagnostics.nano_reply(&info.firmware);
-                diagnostics.stage("channel_open");
+                diagnostics.stage("handshake");
                 init_handshake::init_handshake(
                     &mut client,
                     &identity_reply,
                     &mut |_| Ok(()),
                     &mut startup,
                 )?;
+                diagnostics.stage("channel_open");
                 println!("NATIVE_USB_INIT startup_complete={} query_record_verified={} installed_record_verified={} fresh_dh_exchanges={} vehicle_tx=0", startup.installed_record_verified, startup.query_record_verified, startup.installed_record_verified, startup.fresh_dh_exchanges);
                 for channel in 0..2 {
                     // Mark before allocation so a failed reply still triggers cleanup.

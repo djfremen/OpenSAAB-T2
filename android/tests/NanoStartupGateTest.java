@@ -47,6 +47,13 @@ public final class NanoStartupGateTest {
         NanoStartupGate wrongHeader=new NanoStartupGate(NanoStartupGate.Mode.INITIALIZE);check(wrongHeader.allowed(tx(0x8c,0)));byte[] reply1=frame(1,0x8c,0,info());wrongHeader.received(reply1,reply1.length);check(!wrongHeader.allowed(tx(0xa0,8)));check(!wrongHeader.channelReady());
         NanoStartupGate oversized=new NanoStartupGate(NanoStartupGate.Mode.INITIALIZE);check(!oversized.allowed(tx(0xa1,4096)));oversized.received(new byte[]{(byte)0xbb},1);byte[] b=new byte[4097];oversized.received(b,b.length);check(oversized.failed());
         NanoStartupGate escaped=new NanoStartupGate(NanoStartupGate.Mode.INITIALIZE);escaped.received(new byte[]{(byte)0xbb,(byte)0xdd,0x33},3);check(escaped.failed());
+        // Cold-start boot window: allow one 0x8C retry after silence + bounded leading boot noise (<=64 bytes)
+        NanoStartupGate retry=new NanoStartupGate(NanoStartupGate.Mode.INITIALIZE);
+        check(retry.allowed(tx(0x8c,0)));check(retry.allowed(tx(0x8c,0)));check(!retry.allowed(tx(0x8c,0)));
+        byte[] bootNoise=new byte[16];Arrays.fill(bootNoise,(byte)0x55);retry.received(bootNoise,bootNoise.length);check(!retry.failed());
+        rx(retry,0x8c,info());check(!retry.failed());check(!retry.allowed(tx(0x8c,0)));check(retry.allowed(tx(0xa0,8)));
+        NanoStartupGate noisy=new NanoStartupGate(NanoStartupGate.Mode.INITIALIZE);
+        check(noisy.allowed(tx(0x8c,0)));byte[] tooMuch=new byte[65];Arrays.fill(tooMuch,(byte)0xaa);noisy.received(tooMuch,tooMuch.length);check(noisy.failed());
         System.out.println("NANO_STARTUP_GATE PASS "+checks+" checks; synthetic only, no hardware");
     }
 }

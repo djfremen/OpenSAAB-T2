@@ -273,7 +273,7 @@ impl Bridge {
                         data: data[4..].to_vec(),
                     };
                     frame.validate()?;
-                    if status == 0 {
+                    if status == 0 || (c == 2 && status == 0x10000) {
                         events.push(Event::Received(c, frame));
                     } else if status == 1 {
                         let ticket = confirmed_ticket(self.pending[c].as_ref(), &frame)?;

@@ -11,9 +11,10 @@ public final class NanoStartupGate {
     private static final int[] OPS={0xa0,0x84,0xa0,0xa1,0xa2};
     private static final int[] WIDTHS={8,32,8,160,32};
     private static final int[] REPLY_WIDTHS={9,33,9,1,33};
+    private static final int MAX_LEADING_BOOT_NOISE=64;
     private final Mode mode;
-    private int stage=0,pending=-1;
-    private boolean echoSent,identitySent,identified,supported,failed,rebootAcknowledged;
+    private int stage=0,pending=-1,identityAttempts=0,leadingNoise=0;
+    private boolean echoSent,identified,supported,failed,rebootAcknowledged;
     private final byte[] rxBody=new byte[4096];
     private int rxCount;
     private boolean rxStarted,rxEscaped;
@@ -33,13 +34,18 @@ public final class NanoStartupGate {
     }
     /** Called before one whole USB write. A rejected write never advances the sequence. */
     public boolean allowed(byte[] wire){
-        byte[] b=decode(wire);if(b==null || failed || pending!=-1)return false;
+        byte[] b=decode(wire);if(b==null || failed)return false;
         int op=b[2]&255,width=b.length-4;
+        if(op==0x8c){
+            // Permit at most one bounded cold-start retry if the first 0x8C stayed silent during boot.
+            if(identified || identityAttempts>=2 || width!=0 || (pending!=-1 && pending!=0x8c))return false;
+            identityAttempts++;pending=op;return true;
+        }
+        if(pending!=-1)return false;
         if(op==0x80){
-            if(echoSent || identitySent || width!=5 || b[4]!=0 || b[5]!='T' || b[6]!='E' || b[7]!='S' || b[8]!='T')return false;
+            if(echoSent || identityAttempts>0 || width!=5 || b[4]!=0 || b[5]!='T' || b[6]!='E' || b[7]!='S' || b[8]!='T')return false;
             echoSent=true;pending=op;return true;
         }
-        if(op==0x8c){if(identitySent || width!=0)return false;identitySent=true;pending=op;return true;}
         if(!identified || !supported)return false;
         if(mode==Mode.REBOOT){
             if(op!=0x8d || width!=0 || rebootAcknowledged)return false;pending=op;return true;
@@ -60,7 +66,12 @@ public final class NanoStartupGate {
                 if(rxCount>0){observe();rxCount=0;if(failed)return;}
                 continue;
             }
-            if(!rxStarted){failed=true;return;}
+            if(!rxStarted){
+                if(!identified && pending==0x8c && leadingNoise<MAX_LEADING_BOOT_NOISE){
+                    leadingNoise++;continue;
+                }
+                failed=true;return;
+            }
             if(rxEscaped){rxEscaped=false;v=v==0x44?0xbb:v==0x22?0xdd:v==0x11?0xee:-1;if(v<0){failed=true;return;}}
             else if(v==0xdd){rxEscaped=true;continue;}
             if(rxCount==rxBody.length){failed=true;return;}rxBody[rxCount++]=(byte)v;

@@ -102,6 +102,68 @@ impl<T: UsbTransport> Client<T> {
     pub fn finish_frames(&self) -> Result<(), String> {
         self.decoder.finish()
     }
+    /// Bounded cold-start identification retry for read-only GETINFO (0x8C) only.
+    /// Tolerates up to 64 bytes of USB-serial bridge reset noise before the first `0xBB`
+    /// and retries once after `retry_delay` if the initial probe times out while booting.
+    /// Never retries non-0x8C opcodes or non-timeout protocol errors.
+    pub fn identify_with_retry(
+        &mut self,
+        request: &Frame,
+        retry_delay: Duration,
+        first_timeout: Duration,
+        retry_timeout: Duration,
+        cancelled: &impl Fn() -> bool,
+        observed: &mut impl FnMut(&Frame) -> Result<(), String>,
+    ) -> Result<Frame, String> {
+        if request.header != [0x80, 0, 0x8c, 0] || !request.payload.is_empty() {
+            return Err("Cold-start retry is restricted to read-only 0x8C identify".into());
+        }
+        let encoded = request.encode()?;
+        for attempt in 0..2 {
+            if cancelled() {
+                return Err("Native USB cancelled before initialization".into());
+            }
+            self.decoder = Decoder::with_leading_noise_tolerance(64);
+            self.transport.write(&encoded)?;
+            let timeout = if attempt == 0 { first_timeout } else { retry_timeout };
+            let deadline = ReplyDeadline::new(timeout);
+            let mut got = None;
+            while !deadline.expired() {
+                if cancelled() {
+                    return Err("Native USB cancelled during initialization".into());
+                }
+                let frames = self.read_frames()?;
+                for frame in frames {
+                    observed(&frame)?;
+                    if frame.header == request.header {
+                        if got.replace(frame).is_some() {
+                            return Err("Duplicate Nano control reply".into());
+                        }
+                    } else if frame.header[0] != 0x80 || frame.header[2] != 0 {
+                        return Err("Unmatched Nano control reply".into());
+                    }
+                }
+                if let Some(reply) = got {
+                    // Restore strict framing after first valid 0x8C reply.
+                    self.decoder = Decoder::default();
+                    return Ok(reply);
+                }
+            }
+            if attempt == 0 && !retry_delay.is_zero() {
+                let wait_until = std::time::Instant::now() + retry_delay;
+                while std::time::Instant::now() < wait_until {
+                    if cancelled() {
+                        return Err("Native USB cancelled during cold-start retry wait".into());
+                    }
+                    std::thread::sleep(Duration::from_millis(25).min(
+                        wait_until.saturating_duration_since(std::time::Instant::now()),
+                    ));
+                }
+            }
+        }
+        Err("Nano control reply deadline expired".into())
+    }
+
     /// The persistent decoder spans reads AND requests. CAN traffic may precede,
     /// follow or share a USB transfer with the outstanding control reply.
     pub fn exchange(
@@ -224,5 +286,58 @@ mod tests {
                 .exchange(&control(0, 0x42, &[0]), &mut |_| Ok(()))
                 .is_err());
         }
+    }
+    #[test]
+    fn identify_with_retry_recovers_from_boot_silence_and_leading_noise() {
+        struct CountingMock {
+            writes: usize,
+            reply_on_write: usize,
+            reply: Vec<u8>,
+        }
+        impl UsbTransport for CountingMock {
+            fn write(&mut self, _: &[u8]) -> Result<(), String> {
+                self.writes += 1;
+                Ok(())
+            }
+            fn read(&mut self) -> Result<Vec<u8>, String> {
+                if self.writes >= self.reply_on_write && !self.reply.is_empty() {
+                    Ok(std::mem::take(&mut self.reply))
+                } else {
+                    std::thread::sleep(Duration::from_millis(5));
+                    Ok(vec![])
+                }
+            }
+        }
+        let mut wire = vec![0x00, 0x55, 0xaa]; // leading boot noise before 0xBB
+        wire.extend(Frame::command(0x8c, &[0; 65]).encode().unwrap());
+        let mut client = Client::new(CountingMock {
+            writes: 0,
+            reply_on_write: 2,
+            reply: wire,
+        });
+        let req = Frame::command(0x8c, &[]);
+        let reply = client
+            .identify_with_retry(
+                &req,
+                Duration::from_millis(10),
+                Duration::from_millis(25),
+                Duration::from_millis(200),
+                &|| false,
+                &mut |_| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(reply.header, [0x80, 0, 0x8c, 0]);
+        assert_eq!(client.transport_mut().writes, 2);
+        // Non-0x8C opcodes must never be retried here
+        assert!(client
+            .identify_with_retry(
+                &control(0, 0x40, &[0]),
+                Duration::ZERO,
+                Duration::from_millis(10),
+                Duration::from_millis(10),
+                &|| false,
+                &mut |_| Ok(()),
+            )
+            .is_err());
     }
 }

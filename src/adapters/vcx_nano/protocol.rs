@@ -53,9 +53,20 @@ pub struct Decoder {
     escaped: bool,
     body: Vec<u8>,
     failed: bool,
+    max_leading_noise: usize,
+    leading_noise: usize,
 }
 
 impl Decoder {
+    /// Startup-only decoder that tolerates up to `max_noise` leading bytes before the
+    /// very first `0xBB` frame delimiter (e.g., USB-serial bridge reset noise during cold boot).
+    /// Once the first `0xBB` arrives, all framing/escape/checksum checks remain strictly fail-closed.
+    pub fn with_leading_noise_tolerance(max_noise: usize) -> Self {
+        Self {
+            max_leading_noise: max_noise,
+            ..Self::default()
+        }
+    }
     pub fn feed(&mut self, bytes: &[u8]) -> Result<Vec<Frame>, String> {
         if self.failed {
             return Err("Nano decoder requires a fresh stream after framing error".into());
@@ -99,6 +110,10 @@ impl Decoder {
                 continue;
             }
             if !self.started {
+                if self.leading_noise < self.max_leading_noise {
+                    self.leading_noise += 1;
+                    continue;
+                }
                 return Err("Nano bytes before start delimiter".into());
             }
             let decoded = if self.escaped {
@@ -313,5 +328,20 @@ mod tests {
         assert!(identity(&f).is_err());
         f.payload.pop();
         assert!(identity(&f).is_err());
+    }
+    #[test]
+    fn leading_noise_tolerance_is_opt_in_and_bounded() {
+        let valid = Frame::command(0x8c, &[]).encode().unwrap();
+        let mut with_boot_noise = vec![0x00, 0xff, 0x12, 0x34];
+        with_boot_noise.extend_from_slice(&valid);
+        // Default strict decoder rejects leading bytes
+        assert!(Decoder::default().feed(&with_boot_noise).is_err());
+        // Startup decoder tolerates bounded noise before first 0xBB, then stays strict
+        let mut startup = Decoder::with_leading_noise_tolerance(64);
+        assert_eq!(startup.feed(&with_boot_noise).unwrap(), vec![Frame::command(0x8c, &[])]);
+        // Exceeding bound fails closed
+        let mut too_much = vec![0xaa; 65];
+        too_much.extend_from_slice(&valid);
+        assert!(Decoder::with_leading_noise_tolerance(64).feed(&too_much).is_err());
     }
 }

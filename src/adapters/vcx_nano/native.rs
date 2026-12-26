@@ -89,6 +89,19 @@ fn encode_authorized(
     })
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum RxOutcome {
+    Event(Event),
+    /// Non-fatal RX frame safely ignored (e.g., 29-bit extended frame on an 11-bit bus,
+    /// or TX loopback echo / indication). Never counts as an ECU reply or TX completion.
+    Ignored(&'static str),
+}
+
+const WIRE_FLAG_CAN_29BIT: u32 = 0x0100;
+const WIRE_FLAG_SW_CAN_HV: u32 = 0x1000;
+const WIRE_FLAG_TX_INDICATION: u32 = 0x0008;
+const WIRE_FLAG_TX_ECHO: u32 = 0x2000;
+
 pub fn receive(frame: &Frame) -> Result<Event, String> {
     // The failing Android DTC capture returned 80 61 00 01 | 9B.
     // Preserve adapter status separately from CAN data. Its precise meaning is
@@ -104,9 +117,8 @@ pub fn receive(frame: &Frame) -> Result<Event, String> {
         ));
     }
     let raw = RawCan::decode(frame)?;
-    // Only flag-zero, standard data RX is proven by this capture-backed profile.
-    // Unknown flags are surfaced, not silently stripped or treated as loopback.
-    if raw.flags != 0 || raw.id > 0x7ff {
+    let valid_flags = raw.flags == 0 || (raw.channel == 1 && raw.flags == WIRE_FLAG_SW_CAN_HV);
+    if !valid_flags || raw.id > 0x7ff {
         return Err("Unverified Nano RX flags or extended identifier".into());
     }
     let frame = CanFrame {
@@ -118,6 +130,39 @@ pub fn receive(frame: &Frame) -> Result<Event, String> {
     };
     frame.validate()?;
     Ok(Event::Received(if raw.channel == 0 { 0 } else { 2 }, frame))
+}
+
+/// Live-session RX classifier:
+/// - Accepts standard 11-bit RX frames (including SW-CAN HV RX wire flag 0x1000 on channel 1).
+/// - Safely ignores verified TX echo/indication frames and 29-bit extended frames instead of
+///   killing the session.
+/// - Preserves fail-closed errors for unknown 1-byte adapter status (e.g. 0x9B) and unknown flags.
+pub fn receive_classified(frame: &Frame) -> Result<RxOutcome, String> {
+    if frame.header[0] == 0x80
+        && frame.header[2] == 0
+        && frame.header[3] <= 1
+        && frame.payload.len() == 1
+    {
+        return Err(format!(
+            "Nano adapter status {:02X} on channel {} sequence {:02X}; no CAN frame returned",
+            frame.payload[0], frame.header[3], frame.header[1]
+        ));
+    }
+    let raw = RawCan::decode(frame)?;
+    let known_mask = WIRE_FLAG_CAN_29BIT
+        | WIRE_FLAG_TX_INDICATION
+        | WIRE_FLAG_TX_ECHO
+        | if raw.channel == 1 { WIRE_FLAG_SW_CAN_HV } else { 0 };
+    if (raw.flags & !known_mask) != 0 {
+        return Err("Unverified Nano RX flags or extended identifier".into());
+    }
+    if (raw.flags & (WIRE_FLAG_TX_ECHO | WIRE_FLAG_TX_INDICATION)) != 0 {
+        return Ok(RxOutcome::Ignored("tx_echo_or_indication"));
+    }
+    if raw.id > 0x7ff || (raw.flags & WIRE_FLAG_CAN_29BIT) != 0 {
+        return Ok(RxOutcome::Ignored("extended_id"));
+    }
+    receive(frame).map(RxOutcome::Event)
 }
 
 #[derive(Clone, Debug)]
@@ -1089,6 +1134,54 @@ mod tests {
         assert_eq!(rx.data, [0x81, 0x45, 0x47, 4, 0x11, 0, 0, 0]);
         f.payload[3] = 1;
         assert!(receive(&f).is_err());
+        assert!(receive_classified(&f).is_err());
+    }
+    #[test]
+    fn swcan_hv_rx_accepted_and_echo_or_29bit_ignored_safely() {
+        // SW-CAN HV RX (wire flag 0x1000 on channel 1, standard ID 0x100, DLC 0)
+        let hv_sw = Frame {
+            header: [0x80, 1, 0, 1],
+            payload: vec![0x00, 0x00, 0x10, 0x00, 0x00, 0x04, 0x00, 0x00, 0x01, 0x00],
+        };
+        let Event::Received(c, rx) = receive(&hv_sw).unwrap() else {
+            panic!("HV RX must produce Received event")
+        };
+        assert_eq!((c, rx.id, rx.dlc), (2, 0x100, 0));
+        assert_eq!(receive_classified(&hv_sw).unwrap(), RxOutcome::Event(Event::Received(2, rx)));
+
+        // HV flag 0x1000 on HS-CAN (channel 0) must still be rejected
+        let mut hv_hs = hv_sw.clone();
+        hv_hs.header[3] = 0;
+        assert!(receive(&hv_hs).is_err());
+        assert!(receive_classified(&hv_hs).is_err());
+
+        // TX echo (0x2000) and TX indication (0x0008) ignored safely without killing session
+        let tx_echo = Frame {
+            header: [0x80, 2, 0, 1],
+            payload: vec![0x00, 0x00, 0x20, 0x00, 0x00, 0x04, 0x00, 0x00, 0x01, 0x00],
+        };
+        assert_eq!(
+            receive_classified(&tx_echo).unwrap(),
+            RxOutcome::Ignored("tx_echo_or_indication")
+        );
+        let tx_ind = Frame {
+            header: [0x80, 3, 0, 0],
+            payload: vec![0x00, 0x00, 0x00, 0x08, 0x00, 0x04, 0x00, 0x00, 0x07, 0xe0],
+        };
+        assert_eq!(
+            receive_classified(&tx_ind).unwrap(),
+            RxOutcome::Ignored("tx_echo_or_indication")
+        );
+
+        // 29-bit extended frame ignored safely without killing session
+        let ext = Frame {
+            header: [0x80, 4, 0, 0],
+            payload: vec![0x00, 0x00, 0x01, 0x00, 0x00, 0x06, 0x18, 0xda, 0xf1, 0x10, 0x01, 0x02],
+        };
+        assert_eq!(
+            receive_classified(&ext).unwrap(),
+            RxOutcome::Ignored("extended_id")
+        );
     }
     #[test]
     fn captured_short_adapter_status_is_not_a_can_frame_or_success() {
