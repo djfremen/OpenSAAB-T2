@@ -24,14 +24,18 @@ public final class NativeCommandGate {
     }
     /** Explicit full native control; does not change any default read/seed policy.
      * The Rust electrical route supplies only standard HS/SW frames and this one wake.
-     * USB acceptance is not vehicle security authorization.
+     * USB acceptance is not vehicle security authorization. Module programming stays paused.
      */
     public static boolean fullNative(byte[] wire){
         Decoded p=decode(wire);if(p==null)return false;
         byte[] b=p.b;
-        if(b[4]==0 && b[5]==0 && b[6]==0 && b[7]==0)return true;
+        if(b[4]==0 && b[5]==0 && b[6]==0 && b[7]==0)return ProgrammingGuard.service(p.id,b,14,p.count)<0;
         return b[4]==0 && b[5]==0 && b[6]==0x10 && b[7]==0
             && p.channel==1 && p.id==0x100 && p.count==0;
+    }
+    /** Paused programming service in one valid CAN transmit packet, or -1. */
+    public static int programmingService(byte[] wire){
+        Decoded p=decode(wire);return p==null?-1:ProgrammingGuard.service(p.id,p.b,14,p.count);
     }
     /** Explicit Full mode, on every build, may not inherit another profile or adapter-test request. */
     public static boolean fullNativeModeAllowed(boolean otherNativeProfile,boolean adapterTest){

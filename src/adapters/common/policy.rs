@@ -40,7 +40,7 @@ pub fn allowed_for_profile(controller: usize, tx: &CanTransmission, profile: Pro
     let Ok(route) = electrical_route(controller, tx) else {
         return false;
     };
-    if profile == Profile::FullNative { return true; }
+    if profile == Profile::FullNative { return programming_service(tx.frame.id, &tx.frame.data).is_none(); }
     let id = tx.frame.id;
     let data = &tx.frame.data;
     // Original T8 "Reset Misfire and Knock Counters", captured from firmware.
@@ -149,7 +149,7 @@ impl CommandGate {
         if electrical_route(controller, tx).is_err() {
             return false;
         }
-        if profile == Profile::FullNative { return true; }
+        if profile == Profile::FullNative { return programming_service(tx.frame.id, &tx.frame.data).is_none(); }
         let d = &tx.frame.data;
         let engine = controller == 0 && tx.frame.id == 0x7e0;
         if engine && d.len() == 8 && d[0] & 0xf0 == 0x10 {
@@ -209,3 +209,7 @@ impl CommandGate {
 #[path = "../../../shared/native-policy/key_status.rs"]
 mod key_status;
 pub(crate) use key_status::KeyStatusGate;
+
+#[path = "../../../shared/native-policy/programming.rs"]
+mod programming;
+pub(crate) use programming::{check_programming, programming_service};

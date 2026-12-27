@@ -22,6 +22,20 @@ public final class PolicyBlockTest {
         check(PolicyBlock.fromLine("UART reply timeout; guest decides retry or recovery.")==null,"Unrelated line matched");
         check(PolicyBlock.fromLine(null)==null,"Null line matched");
         check(PolicyBlock.serviceName("3B").contains("$3B")&&PolicyBlock.serviceName(null).equals("a vehicle request"),"Service naming changed");
+        // Exact shared Rust wording, in any session mode: no Full-session advice.
+        for(String service:new String[]{"A5","34","36","37"}){
+            PolicyBlock p=PolicyBlock.fromLine("\u001b[33m[ 48.345s | CANDI] [WARN ] Native adapter stopped: Programming safety pause blocked before vehicle: adapter=mxplus controller=0 CAN_ID=7E0 service="+service+"; no ECU rejection\u001b[0m");
+            check(p!=null&&p.programming&&service.equals(p.service)&&"7E0".equals(p.canId),"Programming pause not recognized: "+service);
+            check(p.message().contains("programming request ($"+service+")")&&p.message().contains("paused")&&p.message().contains("CIM")&&!p.message().contains("Restart"),"Programming pause unclear");
+            check(!p.status().contains("Full session")&&p.title().contains("paused"),"Programming pause offers a session change");
+        }
+        PolicyBlock host=PolicyBlock.fromLine(ProgrammingGuard.refusal("nano",0x34));
+        check(host!=null&&host.programming&&"34".equals(host.service)&&host.canId==null,"Host refusal not recognized");
+        check(!b.programming,"Read-only refusal treated as a programming pause");
+        check(ProgrammingGuard.stnService("STPXH:7E0,D:0134000000000000,R:0|STM")==0x34&&ProgrammingGuard.stnService("STPXH:101,D:FE02A50100000000,R:0|STM")==0xa5,"MX+ programming write not found");
+        for(String ok:new String[]{"STPXH:7E0,D:021A900000000000,R:0|STM","STPXH:7E0,D:0104000000000000,R:0|STM","STPXH:7E0,D:0227010000000000,R:0|STM","STPXH:7E0,D:21A5343637000000,R:0|STM","STPXH:7E0,D:300000,R:0|STM","STPXH:100,D:,R:0","STM","ATSH7E0"})
+            check(ProgrammingGuard.stnService(ok)==-1,"Ordinary MX+ write refused: "+ok);
+        check(ProgrammingGuard.NOTICE.contains("CIM replacement")&&ProgrammingGuard.NOTICE.contains("bench recovery"),"Beta notice incomplete");
         File dir=Files.createTempDirectory("policy-block").toFile();
         try{
             File log=new File(dir,"rust.log");

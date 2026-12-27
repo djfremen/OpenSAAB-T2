@@ -11,14 +11,16 @@ use crate::{
 };
 use std::time::{Duration, Instant};
 
+use crate::adapters::common::policy::programming_service;
 pub use crate::adapters::common::policy::{
     allowed_for_profile, allowed_for_session, diagnostic_allowed, CommandGate, Profile,
 };
 
 /// Explicit original-firmware control retains the proven physical/frame boundary.
-/// No diagnostic payload is generated or modified here.
+/// No diagnostic payload is generated or modified here. Programming stays paused.
 pub(crate) fn full_native_allowed(controller: usize, tx: &CanTransmission) -> bool {
     electrical_route(controller, tx).is_ok()
+        && programming_service(tx.frame.id, &tx.frame.data).is_none()
 }
 
 /// The original Service > Check Ignition Key Status DeviceControl request.
@@ -362,7 +364,7 @@ mod tests {
             (2, 0x241, vec![4, 0x27, 2, 0x12, 0x34, 0, 0, 0]),
             (2, 0x244, vec![2, 0x27, 0x0c, 0, 0, 0, 0, 0]),
             (2, 0x244, vec![4, 0x3b, 0x60, 0x12, 0x34, 0, 0, 0]),
-            (0, 0x7e0, vec![0x10, 0x20, 0x34, 0x12, 0x34, 0x56, 0x78, 0]),
+            (0, 0x7e0, vec![0x10, 0x20, 0x3b, 0x12, 0x34, 0x56, 0x78, 0]),
             (2, 0x244, vec![0x21, 0x27, 2, 0x12, 0x34, 0, 0, 0]),
             (0, 0x000, vec![]),
         ] {
@@ -377,6 +379,32 @@ mod tests {
             assert_eq!(frame.header[3], if controller == 0 {0} else {1});
             assert!(ledger.usb_write_finished(controller, 1, Ok(prepared.wire.len()), now).is_ok());
         }
+    }
+    #[test]
+    fn full_native_pauses_programming_without_blocking_diagnostics() {
+        let now = Instant::now();
+        for (controller, id) in [(0, 0x7e0), (2, 0x241)] {
+            for service in [0xa5, 0x34, 0x36, 0x37] {
+                for data in [[2, service, 1, 0, 0, 0, 0, 0], [0x10, 0x82, service, 0, 0, 0, 0, 0]] {
+                    let request = tx(controller, 1, id, &data);
+                    assert!(!full_native_allowed(controller, &request));
+                    assert!(!allowed_for_profile(controller, &request, Profile::FullNative));
+                    assert!(!CommandGate::default().allowed(controller, &request, Profile::FullNative, now));
+                    assert!(TxLedger::with_full_native().prepare(controller, &request, now).is_err());
+                }
+            }
+            for data in [[2, 0x1a, 0x90, 0, 0, 0, 0, 0], [3, 0xa9, 0x81, 0x12, 0, 0, 0, 0],
+                [3, 0xaa, 1, 1, 0, 0, 0, 0], [1, 4, 0, 0, 0, 0, 0, 0], [2, 0x27, 1, 0, 0, 0, 0, 0],
+                [4, 0x27, 2, 0xa5, 0x34, 0, 0, 0], [0x21, 0xa5, 0x34, 0x36, 0x37, 0, 0, 0], [0x30, 0, 0, 0, 0, 0, 0, 0]] {
+                let request = tx(controller, 1, id, &data);
+                assert!(allowed_for_profile(controller, &request, Profile::FullNative));
+                assert!(TxLedger::with_full_native().prepare(controller, &request, now).is_ok());
+            }
+        }
+        let broadcast = tx(0, 1, 0x101, &[0xfe, 2, 0xa5, 1, 0, 0, 0, 0]);
+        assert!(!full_native_allowed(0, &broadcast));
+        let state = tx(0, 1, 0x101, &[0xfe, 1, 0xa2, 0, 0, 0, 0, 0]);
+        assert!(full_native_allowed(0, &state));
     }
     #[test]
     fn full_native_physical_boundary_and_write_lifecycle_remain_enforced() {

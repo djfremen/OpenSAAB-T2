@@ -4,7 +4,7 @@
 use crate::{
     adapters::{
         common::{
-            policy::{CommandGate, KeyStatusGate, Profile},
+            policy::{check_programming, CommandGate, KeyStatusGate, Profile},
             usb::SocketUsb,
         },
         stn_parser::{frame, Item, Parser},
@@ -27,6 +27,15 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+
+#[path = "../../../shared/vlinker-workflow/src/adapters/obdlink_identity.rs"]
+mod obdlink_identity;
+
+/// STSN identifies one physical unit, not a capability; never pin its value.
+fn serial_number(reply: &str) -> bool {
+    let s = reply.trim();
+    (6..=32).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric())
+}
 
 fn encode(controller: usize, tx: &CanTransmission) -> Result<String, String> {
     let route = electrical_route(controller, tx)?;
@@ -251,6 +260,14 @@ impl Link {
         }
         Ok(())
     }
+    /// One well-formed identity line, validated by its own predicate.
+    fn identity(&mut self, cmd: &str, valid: impl Fn(&str) -> bool) -> Result<String, String> {
+        let lines = self.reply(cmd)?;
+        match &lines[..] {
+            [line] if valid(line) => Ok(line.trim().to_owned()),
+            _ => Err(format!("STN readback rejected {cmd}: {lines:?}")),
+        }
+    }
     fn ensure_protocol_open(&mut self) -> Result<(), String> {
         // UART cancellation of a pending raw request may also close the protocol.
         // Never infer its state from a prior command or monitoring flag.
@@ -336,9 +353,13 @@ impl Link {
             return Err(format!("STN ELM identity rejected: {identity:?}"));
         }
         self.record(serde_json::json!({"runtime_defaults_restored":true,"adapter_rebooted":false,"source":"ATD; FRPM F section 7.2"}))?;
-        self.exact("STI", "STN2255 v5.12.4")?;
-        self.exact("STDI", "OBDLink MX+ r3.1.3")?;
-        self.exact("STSN", "225530563988")?;
+        let chip = self.identity("STI", |s| obdlink_identity::firmware(s).is_some())?;
+        let product = self.identity("STDI", |s| obdlink_identity::hardware(s).is_some())?;
+        self.identity("STSN", serial_number)?;
+        if let Some(notice) = obdlink_identity::notice(&product, &chip) {
+            println!("ADAPTER_VERSION_NOTICE adapter=mxplus {notice}");
+            self.record(serde_json::json!({"adapter_version_notice":notice,"enforced":false}))?;
+        }
         let volts = self.reply("ATRV")?;
         let voltage = if volts.len() == 1 {
             volts[0]
@@ -739,6 +760,7 @@ impl Backend for Bridge {
     }
     fn transmit(&mut self, controller: usize, tx: CanTransmission) -> Result<(), String> {
         encode(controller, &tx)?;
+        check_programming("mxplus", controller, tx.frame.id, &tx.frame.data)?;
         if !self
             .gate
             .allowed(controller, &tx, self.profile, Instant::now())
@@ -841,6 +863,25 @@ mod profile_tests {
             let (mut seeds,queue)=guarded(Profile::Seeds);assert_eq!(seeds.transmit(0,tx.clone()).is_ok(),index==0);assert_eq!(queue.try_recv().is_ok(),index==0);
             let (mut full,queue)=guarded(Profile::FullNative);full.transmit(0,tx.clone()).unwrap();let (controller,actual)=queue.try_recv().unwrap();assert_eq!(controller,0);assert_eq!(actual.frame.data,tx.frame.data);
             let mut invalid=tx;invalid.frame.dlc=9;assert!(full.transmit(0,invalid).is_err());assert!(queue.try_recv().is_err());
+        }
+    }
+    #[test]
+    fn full_native_pauses_programming_before_the_worker_queue() {
+        for service in [0xa5,0x34,0x36,0x37] {
+            for data in [[2,service,1,0,0,0,0,0],[0x10,0x82,service,0,0,0,0,0]] {
+                for profile in [Profile::FullNative,Profile::Read,Profile::Seeds] {
+                    let (mut bridge,queue)=guarded(profile);
+                    let error=bridge.transmit(0,request(data)).unwrap_err();
+                    assert!(error.contains(&format!("adapter=mxplus controller=0 CAN_ID=7E0 service={service:02X};")),"{error}");
+                    assert_eq!(crate::adapter_failure::classify(&error,None)["kind"],"programming_paused");
+                    assert!(queue.try_recv().is_err());
+                }
+            }
+        }
+        for data in [[2,0x1a,0x90,0,0,0,0,0],[3,0xa9,0x81,0x12,0,0,0,0],[3,0xaa,1,1,0,0,0,0],
+            [1,4,0,0,0,0,0,0],[2,0x27,1,0,0,0,0,0],[0x21,0xa5,0x34,0x36,0x37,0,0,0]] {
+            let (mut full,queue)=guarded(Profile::FullNative);full.transmit(0,request(data)).unwrap();
+            assert_eq!(queue.try_recv().unwrap().1.frame.data,data);
         }
     }
     fn guarded(profile: Profile) -> (Bridge, Receiver<(usize, CanTransmission)>) {

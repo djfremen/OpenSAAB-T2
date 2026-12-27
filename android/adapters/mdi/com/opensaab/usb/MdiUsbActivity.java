@@ -415,9 +415,10 @@ public final class MdiUsbActivity extends Activity {
             String usbState=!usbOpened?"not_attempted":usbClean?"succeeded":"failed",protocolState=transportClean?"succeeded":carrierResult==null?"unknown":"failed";
             final boolean finalFailure=executionFailed||forcedNative||detached||!usbClean||carrierResult!=null&&!transportClean||!stopping&&!workflowSucceeded;
             final File completedOutput=directory;
-            final String result=nativeLaunched?(nativeExit==null&&!forcedNative?"MDI firmware process result unavailable · Changes not verified; check saved session"+NativeSessionEnd.cleanupSuffix(usbState,protocolState):NativeSessionEnd.message("MDI",nativeExit,forcedNative,stopping,usbState,protocolState)):end+" · Changes not verified; check saved session"+NativeSessionEnd.cleanupSuffix(usbState,protocolState);
-            final String requiredSetup=setup;
             final boolean released=transportClean&&usbClean;
+            final PolicyBlock paused=directory==null||stopping||detached||forcedNative||!released?null:PolicyBlock.scanProgramming(new File(directory,"native-process-private.log"));
+            final String result=paused!=null?paused.status()+NativeSessionEnd.cleanupSuffix(usbState,protocolState):nativeLaunched?(nativeExit==null&&!forcedNative?"MDI firmware process result unavailable · Changes not verified; check saved session"+NativeSessionEnd.cleanupSuffix(usbState,protocolState):NativeSessionEnd.message("MDI",nativeExit,forcedNative,stopping,usbState,protocolState)):end+" · Changes not verified; check saved session"+NativeSessionEnd.cleanupSuffix(usbState,protocolState);
+            final String requiredSetup=setup;
             try{if(directory!=null)FirmwareStore.writeJson(new File(directory,"host-release.json"),new JSONObject().put("schema",1).put("adapter","mdi").put("native_run_result",carrierResult==null?JSONObject.NULL:carrierResult).put("child_exit_code",nativeExit==null?JSONObject.NULL:nativeExit).put("forced_termination",forcedNative).put("usb_release",usbState).put("protocol_cleanup",protocolState).put("workflow_qualified",false));}catch(Exception ignored){}
             if(detached)attempt.finish(ConnectionAttempt.Outcome.FAILED,ConnectionAttempt.Reason.DISCONNECTED);
             attempt.cleanup(nativeExit,forcedNative,usbState,protocolState);
@@ -427,12 +428,14 @@ public final class MdiUsbActivity extends Activity {
             final String failureDetails=attempt.failed()?"\n\n"+ConnectionAttempt.failureSummary(this,completedOutput):"";
             completion=()->{
                 if(closed||this.attempt!=attempt)return;
-                if(finalFailure)health.endedFailure(completedOutput,result,"Session ended with a problem");
+                if(paused!=null)health.unsupportedOperation();
+                else if(finalFailure)health.endedFailure(completedOutput,result,"Session ended with a problem");
                 else health.expectedStop();
                 lcdPump.clear();
                 setMessage(result);
                 console.setText(result+failureDetails);
                 setResult(RESULT_CANCELED,new Intent().putExtra("summary",result));
+                if(paused!=null&&foreground)FullSessionPrompt.offer(this,paused,null);
                 if(!stopping&&foreground&&released&&!requiredSetup.isEmpty())showSetup(requiredSetup);
                 if(pendingTool!=null){Runnable next=pendingTool;pendingTool=null;next.run();}};
         }

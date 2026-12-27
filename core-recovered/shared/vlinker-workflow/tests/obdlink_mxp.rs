@@ -65,6 +65,24 @@ fn run(mode: &str, changed: Option<(&str,&str)>) -> (Value,Vec<String>) {
         assert!(!commands.iter().any(|c|c.as_str()==VIN_REQUEST));assert!(v["result"].is_null());
     }
 }
+#[test] fn newer_versions_continue_with_a_notice_and_older_or_foreign_ones_stop() {
+    let (v,_)=run("vin",None);assert!(v["result"]["firmware_notice"].is_null());
+    assert!(!v["result"]["display"].as_str().unwrap().contains("Untested"));
+    for (command,reply,shown) in [("STI","STN2255 v5.13.1\r>","STN2255 v5.13.1"),("STDI","OBDLink MX+ r4.0\r>","OBDLink MX+ r4.0")] {
+        for mode in ["vin","ecm_info","ecm_dtc"] {
+            let (v,commands)=run(mode,Some((command,reply)));assert_eq!(v["state"],"complete","{mode} {v}");
+            assert_eq!(v["result"]["vin"],"YS3FD49YX41000001");
+            let notice=v["result"]["firmware_notice"].as_str().unwrap();
+            assert!(notice.contains(shown)&&notice.contains("tested with")&&notice.contains("continuing"),"{notice}");
+            assert!(v["result"]["display"].as_str().unwrap().contains(notice));
+            assert_eq!(commands.iter().filter(|c|c.as_str()==VIN_REQUEST).count(),1);
+        }
+    }
+    for bad in ["STN2255 v5.11.9","STN2255 v4.13.1","STN2255 v6.0.0","STN2255 v5.13","STN2255 v5.13.1.2","STN2255 v5.13.x","STN2255 5.13.1","STN2255 v5.13.1 beta","STN2256 v5.13.1","STN22550 v5.13.1","STN2255","?"] {
+        let reply=format!("{bad}\r>");let (v,commands)=run("vin",Some(("STI",&reply)));
+        assert_eq!(v["state"],"failed","{bad} {v}");assert!(!commands.iter().any(|c|c.as_str()==VIN_REQUEST));
+    }
+}
 #[test] fn repeats_follow_validated_ati_without_reboot_or_vehicle_replay() {
     let (v,c)=run("vin",None);assert_eq!(v["state"],"complete");
     assert_eq!(&c[..5], &["AT", "ATI", "", "", "ATD"]);

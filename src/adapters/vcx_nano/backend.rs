@@ -21,6 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::adapters::common::policy::check_programming;
 use super::{init_handshake, native::{full_native_allowed, KeyStatusGate}, protocol::Frame};
 use crate::adapters::common::usb::hex;
 pub use crate::adapters::common::usb::SocketUsb;
@@ -382,6 +383,7 @@ impl Backend for Bridge {
         Ok(batch)
     }
     fn transmit(&mut self, controller: usize, tx: CanTransmission) -> Result<(), String> {
+        check_programming("nano", controller, tx.frame.id, &tx.frame.data)?;
         let allowed = if self.full_native {
             full_native_allowed(controller, &tx)
         } else {

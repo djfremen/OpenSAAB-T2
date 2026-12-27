@@ -36,6 +36,7 @@ public final class PreviewWelcome {
         content.addView(text(activity,dateLine(activity),16,"preview-release-date"));
         content.addView(text(activity,"Help improve OpenSAAB",20,"preview-help-title"));
         content.addView(text(activity,"Development is ongoing. If something goes wrong, use Report issue to tell us what happened and what you expected. Your feedback helps us improve OpenSAAB.",16,"preview-message"));
+        content.addView(text(activity,ProgrammingGuard.NOTICE,16,"preview-programming-safety"));
         content.addView(text(activity,"You can review your report before you send it.",14,"preview-review-note"));
         Button proceed=new Button(activity);proceed.setText("Continue");proceed.setTag("preview-continue");proceed.setOnClickListener(v->{proceed.setEnabled(false);continueIntoApp.run();});content.addView(proceed);
         Button video = Tech2Companion.videoButton(activity);

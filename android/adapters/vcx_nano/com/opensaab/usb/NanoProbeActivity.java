@@ -83,6 +83,7 @@ public class NanoProbeActivity extends Activity {
     volatile File nativeDirectory;
     volatile String nativeFailure;
     volatile boolean readModeRejected;
+    volatile PolicyBlock programmingPaused;
     ImageView nativeLcd;
     private Tech2Controls controls;
     EmulatorHealthMonitor health;
@@ -289,7 +290,7 @@ public class NanoProbeActivity extends Activity {
         securityVinProbe=(nativeFullNative || nativeSecurityCollect) && securityVehicle==null;
         if(retry!=null)retry.setEnabled(false);
         nativeDirectory=null;
-        nativeFailure=null;readModeRejected=false;sessionCleanupConfirmed=false;
+        nativeFailure=null;readModeRejected=false;programmingPaused=null;sessionCleanupConfirmed=false;
         if(nativeLcd!=null)nativeLcd.setImageDrawable(null);
         summary.setText("Starting USB test… Stop remains available");
         cancelled=false;nativeStop.reset();nativeProtocolCleanupConfirmed=false;
@@ -444,6 +445,8 @@ public class NanoProbeActivity extends Activity {
                         if(line.startsWith("ERROR:"))nativeFailure=line.substring(6).trim();
                         String rejected=NativeCommandGate.collectionRejectedExplanation(line,nativeDtc && !nativeClearDtc && !nativeResetCounters && !nativeSeeds && !nativeKeyStatus && !nativeFullNative);
                         if(rejected!=null){nativeFailure=rejected;readModeRejected=true;}
+                        PolicyBlock paused=PolicyBlock.fromLine(line);
+                        if(paused!=null&&paused.programming)programmingPaused=paused;
                         if(line.startsWith("NATIVE_USB_CLOSED cleanup_ok=true "))nativeProtocolCleanupConfirmed=true;
                         if(nativeFirmware()){
                         if(line.startsWith("LCD:"))VinPrivacy.lcd(line);
@@ -480,6 +483,13 @@ public class NanoProbeActivity extends Activity {
                     boolean vinRequest=(hsVin || securityVinProbe) && startup.channelReady() && wire.equals("BB8001000000000000000C000007E0021A90000000000020BB");
                     boolean vinFlow=(hsVin || securityVinProbe) && startup.channelReady() && wire.equals("BB8002000000000000000C000007E03000000000000000A5BB");
                     if((vinRequest && vinSent) || (vinFlow && (!vinSent || flowSent)))throw new IOException("VIN command order/count rejected");
+                    int programming=stopping?-1:NativeCommandGate.programmingService(bytes);
+                    if(programming>=0){
+                        // Backstop for the Rust guard: no USB write, but let its worker close the adapter.
+                        programmingPaused=PolicyBlock.fromLine(ProgrammingGuard.refusal("nano",programming));
+                        log(ProgrammingGuard.refusal("nano",programming));
+                        out.println(ProgrammingGuard.REPLY);if(out.checkError())throw new IOException("Programming pause controller closed");continue;
+                    }
                     boolean nativeTx=!stopping && nativeFirmware() && startup.channelReady() && (nativeFullNative?NativeCommandGate.fullNative(bytes):nativeGate.allowed(bytes,nativeSeeds,nativeClearDtc,nativeKeyStatus,nativeResetCounters,SystemClock.elapsedRealtime()));
                     boolean permitted=nativeTx || vinRequest || vinFlow || startup.allowed(bytes) || (startup.channelReady() && channelTest && (channelTestSw ? (wire.equals("BB800040010000810143BB") || wire.equals("BB80004101C2BB")) : (wire.equals("BB800040000000810142BB") || wire.equals("BB80004100C1BB")))) || (startup.channelReady() && receiveTest && receiveControlAllowed(wire));
                     if(stopping)permitted=stopCleanup;
@@ -528,7 +538,7 @@ public class NanoProbeActivity extends Activity {
                 try {
                     NativeProcessExit.Result exited=NativeProcessExit.await(child,2000);
                     if(exited.forced) { forcedTermination=true;if(!stoppedByUser)progress.finish(ConnectionAttempt.Outcome.FAILED,ConnectionAttempt.Reason.TIMEOUT);log("PROBE_EXIT timeout"); }
-                    else { if(outputReader!=null)outputReader.join(1000);log("PROBE_EXIT "+child.exitValue()); if(!nativeFirmware() && resultFile.isFile())log("RESULT_FILE "+resultFile.getName());if(child.exitValue()!=0 && !stoppedByUser){progress.finish(ConnectionAttempt.Outcome.FAILED,ConnectionAttempt.Reason.PROTOCOL_OR_PROCESS_ERROR);showConnectionReport();} if(nativeFirmware()){
+                    else { if(outputReader!=null)outputReader.join(1000);log("PROBE_EXIT "+child.exitValue()); if(!nativeFirmware() && resultFile.isFile())log("RESULT_FILE "+resultFile.getName());if(child.exitValue()!=0 && !stoppedByUser){progress.finish(ConnectionAttempt.Outcome.FAILED,ConnectionAttempt.Reason.PROTOCOL_OR_PROCESS_ERROR);if(programmingPaused==null)showConnectionReport();} if(nativeFirmware()){
                         final String message=NativeSessionEnd.message("Nano",child.exitValue(),false,stoppedByUser,cleaned?"succeeded":"failed",NativeCleanupEvidence.protocol(nativeDirectory));
                         resultPublished=true;resultSucceeded=!stoppedByUser && child.exitValue()==0;
                         runOnUiThread(()->{if(activeSessionId==sessionId){summary.setText(message);setResult(RESULT_CANCELED,new Intent().putExtra("summary",message));}});
@@ -587,9 +597,13 @@ public class NanoProbeActivity extends Activity {
             final boolean startSecurityFirmware=securityVinProbe && requestedQuit && cleaned && resultSucceeded && !stoppedByUser && securityVehicle!=null;
             InteractiveKeyPump endedInput=nativeKeyPump;if(endedInput!=null)endedInput.close();nativeKeyPump=null;
             sessionCleanupConfirmed=cleaned&&!forcedTermination&&(!nativeFirmware()||nativeProtocolCleanupConfirmed);
-            closeSockets();if(firmwareLease!=null)firmwareLease.close();usbSessionOwned.set(false);if(health!=null){if(forcedTermination||childCode!=null&&childCode!=0||!sessionCleanupConfirmed)health.endedFailure(nativeDirectory,"The native process or adapter cleanup did not finish successfully. Changes not verified; check saved session.","Session ended with a problem");else if(stoppedByUser||requestedQuit&&cleaned)health.expectedStop();else health.ended();}running.set(false);
+            closeSockets();if(firmwareLease!=null)firmwareLease.close();usbSessionOwned.set(false);if(health!=null){if(forcedTermination||childCode!=null&&childCode!=0&&programmingPaused==null||!sessionCleanupConfirmed)health.endedFailure(nativeDirectory,"The native process or adapter cleanup did not finish successfully. Changes not verified; check saved session.","Session ended with a problem");else if(stoppedByUser||requestedQuit&&cleaned)health.expectedStop();else health.ended();}running.set(false);
             if(securityVinProbe){securityVinProbe=false;if(!startSecurityFirmware){securityVehicle=null;securityDevice=null;}}
-            if(readModeRejected && !stoppedByUser){
+            final PolicyBlock paused=programmingPaused;
+            if(paused!=null && !stoppedByUser && !forcedTermination){
+                log("POLICY_BLOCKED adapter=nano service="+paused.service+" profile=any vehicle_tx=false");
+                runOnUiThread(()->{if(activeSessionId==sessionId && !isFinishing() && !isDestroyed()){summary.setText(paused.status());setResult(RESULT_CANCELED,new Intent().putExtra("summary",paused.status()));FullSessionPrompt.offer(this,paused,null);}});
+            }else if(readModeRejected && !stoppedByUser){
                 final PolicyBlock blocked=PolicyBlock.fromLine("Native USB command rejected by collection profile");
                 log("POLICY_BLOCKED adapter=nano profile=Read vehicle_tx=false");
                 runOnUiThread(()->{if(activeSessionId==sessionId && !isFinishing() && !isDestroyed()){summary.setText(blocked.status());FullSessionPrompt.offer(this,blocked,()->openSecuritySession(false));}});

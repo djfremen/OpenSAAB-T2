@@ -19,6 +19,8 @@ enum Mode {
     DefaultsRejected,
     DefaultsMissingPrompt,
     WrongStartupIdentity,
+    /// STI, STDI and STSN replies.
+    Identity(&'static str, &'static str, &'static str),
     DiscoveryLateReply,
     CanError,
     Stopped,
@@ -167,6 +169,10 @@ impl Peer {
                             "STPC" if matches!(mode, Mode::ProtocolCleanupRejected) => "?",
                             "ATD" if matches!(mode, Mode::DefaultsRejected) => "?",
                             "STDI" if matches!(mode, Mode::WrongStartupIdentity) => "Unknown adapter",
+                            "STI" | "STDI" | "STSN" => match (mode, c) {
+                                (Mode::Identity(v, _, _), "STI") | (Mode::Identity(_, v, _), "STDI") | (Mode::Identity(_, _, v), "STSN") => v,
+                                _ => setup_value(c, &mut protocol),
+                            },
                             "STBC1" if matches!(mode, Mode::NoBatchCapability) => "?",
                             _ => setup_value(c, &mut protocol),
                         };
@@ -407,6 +413,41 @@ fn defaults_failure_or_wrong_identity_never_reboots_or_transmits_a_vehicle_frame
         assert!(!commands.iter().any(|s| s.starts_with("WRITE STPX")));
         assert_eq!(commands.iter().filter(|s| s.as_str() == "WRITE ATD").count(), 1);
         assert_eq!(commands.last().map(String::as_str), Some("CLOSE"));
+    }
+}
+
+fn identity_setup(sti: &'static str, stdi: &'static str, stsn: &'static str) -> (Result<(), String>, Vec<String>, String) {
+    let (peer, mut link) = Peer::open(Mode::Identity(sti, stdi, stsn));
+    let result = link.setup();
+    let trace = std::fs::read_to_string(peer.directory.join("obdlink-native-transcript-private.jsonl")).unwrap();
+    let (events, _) = mpsc::sync_channel(8);
+    link.cleanup(&events);
+    (result, peer.close(), trace)
+}
+#[test]
+fn newer_adapters_continue_with_a_notice_and_any_serial_number() {
+    for (sti, stdi, noticed) in [
+        ("STN2255 v5.12.4", "OBDLink MX+ r3.1.3", false),
+        ("STN2255 v5.13.1", "OBDLink MX+ r3.1.3", true),
+        ("STN2255 v5.13.1", "OBDLink MX+ r4.0", true),
+        ("STN2255 v5.12.4", "OBDLink MX+ r3.2.0", true),
+    ] {
+        let (result, _, trace) = identity_setup(sti, stdi, "225599990001");
+        assert_eq!(result, Ok(()), "{sti} {stdi}");
+        assert_eq!(trace.contains("adapter_version_notice"), noticed, "{sti} {stdi}");
+    }
+}
+#[test]
+fn unrecognized_identity_stops_before_can_setup() {
+    let (f, h, s) = ("STN2255 v5.12.4", "OBDLink MX+ r3.1.3", "225599990001");
+    for (sti, stdi, stsn, command) in [
+        ("STN2255 v5.11.9", h, s, "STI"), ("STN2255 v6.0.0", h, s, "STI"),
+        ("STN2256 v5.13.1", h, s, "STI"), ("STN2255 v5.13", h, s, "STI"), ("?", h, s, "STI"),
+        (f, "OBDLink LX r3.1.3", s, "STDI"), (f, "OBDLink MX+", s, "STDI"), (f, h, "?", "STSN"),
+    ] {
+        let (result, commands, _) = identity_setup(sti, stdi, stsn);
+        assert!(result.unwrap_err().contains(&format!("readback rejected {command}")));
+        assert!(!commands.iter().any(|c| c.contains("STPO") || c.contains("STPX")));
     }
 }
 

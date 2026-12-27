@@ -65,7 +65,7 @@ public final class SessionModes {
     public static String detail(Mode mode){
         if(mode==null)return "Emulation only. Nothing is sent to a vehicle.";
         switch(mode){
-            case FULL: return "Clearing, resets, adjustments and programming can change the car. Follow the original confirmations.";
+            case FULL: return "Clearing, resets and adjustments can change the car. Avoid CIM replacement; module programming is paused in this beta.";
             case CLEAR: return "Reading plus supported code clearing. Other writes stay blocked.";
             case RESET: return "Only the original T8 misfire and knock counter reset is added to reading.";
             case SEEDS: return "Collects security challenges. Service writes and key submission stay blocked.";

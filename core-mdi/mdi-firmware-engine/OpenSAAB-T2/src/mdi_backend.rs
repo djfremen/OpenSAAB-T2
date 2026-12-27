@@ -221,6 +221,7 @@ impl Backend for Bridge {
     fn transmit(&mut self, c: usize, tx: CanTransmission) -> Result<(), String> {
         validate(c, &tx.frame)?;
         electrical_route(c, &tx)?;
+        crate::adapters::common::policy::check_programming("mdi", c, tx.frame.id, &tx.frame.data)?;
         let profile = if self.mode == "seeds" {
             crate::nano_native::Profile::Seeds
         } else {
@@ -277,5 +278,45 @@ mod tests {
         frame.rtr = false;
         frame.id = 0x800;
         assert!(validate(2, &frame).is_err());
+    }
+    #[test]
+    fn every_mode_pauses_programming_before_tcp_and_full_keeps_diagnostics() {
+        for mode in ["full", "seeds", "read"] {
+            let (input, queue) = mpsc::sync_channel(16);
+            let (_, events) = mpsc::sync_channel(1);
+            let (_, errors) = mpsc::channel();
+            let mut bridge = Bridge {
+                input: Some(input),
+                events,
+                errors,
+                stop: Arc::new(AtomicBool::new(false)),
+                worker: None,
+                mode: mode.into(),
+                confirmations: 0,
+                gate: Default::default(),
+            };
+            let tx = |data: &[u8]| CanTransmission {
+                ticket: 1,
+                frame: CanFrame { id: 0x7e0, extended: false, rtr: false, dlc: 8, data: data.to_vec() },
+                btr0: 0xc1,
+                btr1: 0x36,
+                electrical: crate::candi_cpu::CanElectricalState::StandardCan,
+            };
+            for service in [0xa5, 0x34, 0x36, 0x37] {
+                for data in [[2, service, 1, 0, 0, 0, 0, 0], [0x10, 0x82, service, 0, 0, 0, 0, 0]] {
+                    let error = bridge.transmit(0, tx(&data)).unwrap_err();
+                    assert!(error.starts_with("Programming safety pause blocked before vehicle: adapter=mdi"), "{error}");
+                    assert!(queue.try_recv().is_err());
+                }
+            }
+            if mode == "full" {
+                for data in [[2, 0x1a, 0x90, 0, 0, 0, 0, 0], [3, 0xa9, 0x81, 0x12, 0, 0, 0, 0],
+                    [3, 0xaa, 1, 1, 0, 0, 0, 0], [1, 4, 0, 0, 0, 0, 0, 0], [2, 0x27, 1, 0, 0, 0, 0, 0],
+                    [0x21, 0xa5, 0x34, 0x36, 0x37, 0, 0, 0]] {
+                    bridge.transmit(0, tx(&data)).unwrap();
+                    assert_eq!(queue.try_recv().unwrap().1.frame.data, data);
+                }
+            }
+        }
     }
 }

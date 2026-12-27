@@ -3,6 +3,7 @@
 //! MIC framing and diagnostic decoding remain shared between these MIC products.
 pub mod carista_evo;
 pub mod mic;
+pub mod obdlink_identity;
 pub mod obdlink_mxp;
 pub mod vlinker_mc_plus;
 

@@ -386,6 +386,7 @@ impl Backend for Bridge {
         Ok(batch)
     }
     fn transmit(&mut self, controller: usize, tx: CanTransmission) -> Result<(), String> {
+        crate::adapters::common::policy::check_programming("nano", controller, tx.frame.id, &tx.frame.data)?;
         let allowed = if self.full_native {
             full_native_allowed(controller, &tx)
         } else {

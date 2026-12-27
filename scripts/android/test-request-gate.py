@@ -14,6 +14,7 @@ with tempfile.TemporaryDirectory(prefix='opensaab-request-gate-') as output:
         str(repo/'android/shared/com/opensaab/usb/SessionModes.java'),
         str(repo/'android/tests/SessionModesTest.java'),
         str(repo/'android/shared/com/opensaab/usb/PolicyBlock.java'),
+        str(repo/'android/shared/com/opensaab/usb/ProgrammingGuard.java'),
         str(repo/'android/tests/PolicyBlockTest.java'),
         str(repo/'android/shared/com/opensaab/usb/BluetoothFirmwareHandoff.java'),
         str(repo/'android/shared/com/opensaab/usb/BluetoothConnectDeadline.java'),

@@ -36,6 +36,18 @@ public final class NanoFullNativeGateTest {
             check(!new NativeCommandGate.Stream().allowed(w,true,false,1));
             check(!new NativeCommandGate.Stream().allowed(w,false,false,true,1));
         }
+        for(int service:new int[]{0xa5,0x34,0x36,0x37}){
+            for(byte[] w:new byte[][]{wire(0,0x7e0,0,2,service,1,0,0,0,0,0),wire(1,0x241,0,1,service),wire(0,0x101,0,0xfe,2,service,1,0,0,0,0),wire(0,0x7e0,0,0x10,0x82,service,0,0,0,0,0)}){
+                check(!NativeCommandGate.fullNative(w));check(NativeCommandGate.programmingService(w)==service);
+            }
+            check(NativeCommandGate.fullNative(wire(0,0x7e0,0,0x21,service,service,0,0,0,0,0)));
+            check(NativeCommandGate.fullNative(wire(0,0x7e0,0,0x30,service,service,0,0,0,0,0)));
+            check(NativeCommandGate.fullNative(wire(1,0x241,0,4,0x27,2,service,service,0,0,0)));
+        }
+        for(int[] d:new int[][]{{2,0x1a,0x90,0,0,0,0,0},{3,0xa9,0x81,0x12,0,0,0,0},{3,0xaa,1,1,0,0,0,0},{1,4,0,0,0,0,0,0},{2,0x27,1,0,0,0,0,0}}){
+            check(NativeCommandGate.fullNative(wire(0,0x7e0,0,d)));check(NativeCommandGate.programmingService(wire(0,0x7e0,0,d))==-1);
+        }
+        check(NativeCommandGate.fullNative(wire(0,0x101,0,0xfe,1,0xa2,0,0,0,0,0)));
         // Standard CAN boundaries/DLC and byte preservation, not a diagnostic whitelist.
         for(int ch:new int[]{0,1})for(int id:new int[]{0,0x100,0x241,0x242,0x7e0,0x7ff}){
             for(int length:new int[]{0,1,7,8}){

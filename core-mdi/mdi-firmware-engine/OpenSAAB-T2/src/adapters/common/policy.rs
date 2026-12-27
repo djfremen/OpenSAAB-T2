@@ -186,3 +186,7 @@ impl CommandGate {
         allowed_for_profile(controller, tx, profile)
     }
 }
+
+#[path = "../../../../../../shared/native-policy/programming.rs"]
+mod programming;
+pub(crate) use programming::check_programming;

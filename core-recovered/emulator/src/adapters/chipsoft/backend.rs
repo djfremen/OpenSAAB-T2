@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Original CANdi requests over Android-owned Chipsoft USB. No ECU client here.
 use crate::{
-    adapters::common::policy::{CommandGate, Profile},
+    adapters::common::policy::{check_programming, CommandGate, Profile},
     adapters::common::usb::{SocketUsb, UsbTransport},
     can_adapter::{Backend, CompletionSource, Event},
     candi_cpu::{CanFrame, CanTransmission},
@@ -371,6 +371,7 @@ impl Backend for Bridge {
         // Full native mode removes the diagnostic-service allowlist only.
         // Keep physical route, frame-size and wire-encoding validation.
         crate::chipsoft_channel::transmit(controller, &tx)?;
+        check_programming("chipsoft", controller, tx.frame.id, &tx.frame.data)?;
         if !self.full_native
             && !self
                 .gate

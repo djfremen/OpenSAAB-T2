@@ -642,8 +642,15 @@ impl Session {
                         "Adapter FW: {}\nAdapter voltage: {}\nAdapter connection closed",
                         self.firmware, self.voltage
                     );
+                    // Advice only: an unrecognized firmware was already rejected at STI.
+                    let firmware_notice = if self.model == Some(crate::adapter_identity::Model::ObdlinkMxp) {
+                        crate::adapters::obdlink_identity::notice(&self.product, &self.firmware)
+                    } else { None };
+                    if let Some(notice) = &firmware_notice {
+                        display += &format!("\n{notice}");
+                    }
                     let result = json!({"state":"complete", "completed":completed,
-                        "result":{"mode":self.mode,"ecm_identifiers":self.ecm,"dtc_report":self.dtc,"display":display,"diagnostic_session_stopped":!self.diagnostic_active,"adapter_model":self.model.unwrap().id(),"adapter_label":self.model.unwrap().label(),"command_family":if self.model == Some(crate::adapter_identity::Model::ObdlinkMxp) {"STN"} else {"MIC"},"profile_id":if !self.read_vin { "adapter_identity_v1" } else if self.mode == "vin" { self.model.unwrap().vin_profile_id() } else { self.model.unwrap().probe_profile_id(self.mode == "ecm_dtc") },"product":self.product,"chip_firmware":self.firmware,"voltage":self.voltage,
+                        "result":{"mode":self.mode,"ecm_identifiers":self.ecm,"dtc_report":self.dtc,"display":display,"diagnostic_session_stopped":!self.diagnostic_active,"adapter_model":self.model.unwrap().id(),"adapter_label":self.model.unwrap().label(),"command_family":if self.model == Some(crate::adapter_identity::Model::ObdlinkMxp) {"STN"} else {"MIC"},"profile_id":if !self.read_vin { "adapter_identity_v1" } else if self.mode == "vin" { self.model.unwrap().vin_profile_id() } else { self.model.unwrap().probe_profile_id(self.mode == "ecm_dtc") },"product":self.product,"chip_firmware":self.firmware,"firmware_notice":firmware_notice,"voltage":self.voltage,
                             "vin":if self.read_vin {Some(&self.vin)} else {None},
                             "request_origin":self.origin, "firmware_emulation":false,
                             "wake_readiness":if self.model == Some(crate::adapter_identity::Model::ObdlinkMxp) {let mut evidence=self.readiness_evidence();evidence["ATI_validated"]=json!(true);evidence} else {Value::Null},

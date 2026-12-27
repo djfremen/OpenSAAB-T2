@@ -101,6 +101,8 @@ public final class MainActivity extends Activity {
     public android.app.Dialog hscanDialog;
     private org.json.JSONObject simulatorSnapshot;
     private TextView connectionStatus;
+    private volatile com.opensaab.usb.PolicyBlock mxProgrammingPause;
+    private String mxVersionNotice="";
     private Button cancelConnection;
     public android.app.AlertDialog adapterPicker;
     private com.opensaab.usb.AppUpdates.Reminder updateReminder;
@@ -151,6 +153,7 @@ public final class MainActivity extends Activity {
         connectionStatus=label("",12);connectionStatus.setTag("connection-status");connectionStatus.setVisibility(View.GONE);workspace.addLaunch(connectionStatus);
         cancelConnection=new Button(this);cancelConnection.setText("Cancel");cancelConnection.setTag("cancel-connection");com.opensaab.usb.SessionStyle.button(cancelConnection,false);cancelConnection.setOnClickListener(v->{bluetoothHandoff.cancel();status.setText("Connection cancelled · Releasing adapter…");simulatorConnection.stop();});cancelConnection.setVisibility(View.GONE);workspace.addLaunch(cancelConnection);
         sessionMode=new com.opensaab.usb.SessionModeControl(this);workspace.addLaunchContent(sessionMode);
+        TextView safety=label(com.opensaab.usb.ProgrammingGuard.NOTICE,13);safety.setTag("programming-safety");workspace.addLaunchContent(safety);
         start=new Button(this);start.setText("Connect and start");com.opensaab.usb.SessionStyle.button(start,true);start.setOnClickListener(v->selectAdapter("native_dtc",true));workspace.addLaunch(start);
         start.setTag("connect-start");
         sessionMode.onChange(this::refreshAdapterLabel);
@@ -288,7 +291,7 @@ public final class MainActivity extends Activity {
         workspace.summary(running?status.getText().toString().replace("Emulation mode • Offline • No vehicle connection","Offline emulation · no vehicle connection"):status.getText()+"\n"+compactVehicle+(compactSecurity.isEmpty()?"":"\n"+compactSecurity));
         if(running&&mxDevice!=null&&mxVehicle!=null){
             android.widget.TextView security=mxSecurityAccess==null?null:mxSecurityAccess.findViewWithTag("security-state");
-            workspace.summary(mxVehicle.description()+" · MX+\n"+mxMode.label+(security==null?"":"\n"+security.getText()));
+            workspace.summary(mxVehicle.description()+" · MX+\n"+mxMode.label+(mxVersionNotice.isEmpty()?"":" · Untested MX+ version (see Console)")+(security==null?"":"\n"+security.getText()));
         }
         if(!running&&simulatorSnapshot!=null&&simulatorSnapshot.optJSONObject("vehicle")!=null){
             org.json.JSONObject vehicle=simulatorSnapshot.optJSONObject("vehicle");
@@ -548,6 +551,8 @@ public final class MainActivity extends Activity {
                 // Consume this exact verified socket once; never close/reconnect
                 // between discovery and native firmware or replay a VIN request.
                 mxDevice=device;mxCompatibility=compatibility;mxMode=selectedMode;mxConsentUtc=consent;
+                org.json.JSONObject identified=receipt.optJSONObject("result");
+                mxVersionNotice=identified==null||identified.isNull("firmware_notice")?"":identified.optString("firmware_notice");
                 mxVehicle=com.opensaab.usb.VehicleSession.read(new File(getFilesDir(),"last-vehicle.json"));
                 if(mxVehicle==null||!mxVehicle.vin.equals(vehicle.optString("vin"))||!mxVehicle.observedUtc.equals(vehicle.optString("observed_utc"))||(mxExpectedVin!=null&&!mxExpectedVin.equals(mxVehicle.vin))){simulatorConnection.discardNativeTransport();mxExpectedVin=null;status.setText("Vehicle changed or verified identity missing · reconnect and collect again");return;}
                 mxPreparedTransport=simulatorConnection.takeNativeTransport(transportAttempt);
@@ -780,11 +785,12 @@ public final class MainActivity extends Activity {
         if(getFilesDir().getUsableSpace()<64L*1024*1024) { status.setText("Need 64 MB free for session logs"); return; }
         configureMxSecurity();mxCleanupConfirmed=false;
         if(com.opensaab.usb.DemandStartup.enabled(this)){startup=new com.opensaab.usb.StartupMeasurement(this,autoStarted?android.os.SystemClock.elapsedRealtime():launchOrigin);autoStarted=true;}
-        offlineBackgroundStop=null;running=true; stopping.set(false); logs.setLength(0);consoleDirty=true;
+        mxProgrammingPause=null;offlineBackgroundStop=null;running=true; stopping.set(false); logs.setLength(0);consoleDirty=true;
         start.setEnabled(false); lcd.frame=null; lcd.invalidate();
         status.setText(mxDevice==null?"Emulation mode • Offline • No vehicle connection":((mxMode==com.opensaab.usb.SessionModes.Mode.RESET)?"MX+ counter-reset session • Starting original firmware":mxSummary()+" · Starting original firmware"));
         if(mxDevice!=null&&mxVehicle!=null){com.opensaab.usb.VinPrivacy.text(vehicleSummary,"VIN: "+mxVehicle.vin+"\n"+mxVehicle.description()+"\nOBDLink MX+ · fresh native connection");connectionDate.setText("Observed connection · "+mxVehicle.observedUtc);vehicleDetails=vehicleSummary.getText().toString();}
         updateWorkspace();
+        if(mxDevice!=null&&!mxVersionNotice.isEmpty()){append(mxVersionNotice);Toast.makeText(this,mxVersionNotice,Toast.LENGTH_LONG).show();}
         new Thread(()->runSession(firmware),"tech2-session").start();
     }
     private volatile Boolean offlineBackgroundStop;
@@ -868,7 +874,7 @@ public final class MainActivity extends Activity {
             // NativeLcdPump observes final frame publication as well.
             exitCode=child.exitValue();completed=exitCode==0;
             boolean cleanOfflineStop=!mxSession&&stopping.get()&&!forced&&!launchFailed&&!hostDeadline&&(exitCode==0||exitCode==3);
-            end=com.opensaab.usb.MxSessionOutcome.unsupported(mxSession,policyRejected.get(),forced,launchFailed)?com.opensaab.usb.MxSessionOutcome.unavailableMessage():cleanOfflineStop?"Offline menus stopped":stopping.get()&&exitCode==0?"MX+ session stopped · Changes not verified; check saved session":completed?"Firmware session ended":"Emulation stopped unexpectedly (exit "+child.exitValue()+")";
+            end=com.opensaab.usb.MxSessionOutcome.unsupported(mxSession,policyRejected.get(),forced,launchFailed)?(mxProgrammingPause!=null?mxProgrammingPause.status():com.opensaab.usb.MxSessionOutcome.unavailableMessage()):cleanOfflineStop?"Offline menus stopped":stopping.get()&&exitCode==0?"MX+ session stopped · Changes not verified; check saved session":completed?"Firmware session ended":"Emulation stopped unexpectedly (exit "+child.exitValue()+")";
         } catch(Exception e) {
             end="Cannot run firmware: "+e.getMessage();
             if(launchFailed&&launchDirectory!=null)try{String detail=String.valueOf(e.getMessage());if(detail.length()>512)detail=detail.substring(0,512);publish(new File(launchDirectory,"startup-failure.json"),new org.json.JSONObject().put("schema",1).put("stage",launchStage).put("exception",e.getClass().getSimpleName()).put("message",detail).toString(2)+"\n");}catch(Exception ignored){}
@@ -928,6 +934,8 @@ public final class MainActivity extends Activity {
         if(mxWriteAccess.consume(session==null?"":session.getName(),cleanupConfirmed,foreground&&!isDestroyed())){
             mxMode=com.opensaab.usb.SessionModes.Mode.CLEAR;mxConsentUtc=mxPendingConsentUtc;mxPendingConsentUtc=null;startSession();
         }else if(requested){mxPendingConsentUtc=null;status.setText("Code-clearing session not started · Adapter cleanup or foreground ownership was not confirmed");}
+        com.opensaab.usb.PolicyBlock paused=mxProgrammingPause;mxProgrammingPause=null;
+        if(paused!=null&&foreground&&!stopping.get()&&!isDestroyed())com.opensaab.usb.FullSessionPrompt.offer(this,paused,null);
     }
     private void readLogs(java.lang.Process child,boolean mxSession,AtomicBoolean policyRejected) {
         try(BufferedReader in=new BufferedReader(new InputStreamReader(child.getInputStream()));
@@ -935,7 +943,10 @@ public final class MainActivity extends Activity {
             String line; long saved=0;
             while((line=in.readLine())!=null) {
                 if(line.length()>4096) line=line.substring(0,4096);
-                if(mxSession&&com.opensaab.usb.MxSessionOutcome.rejectedLine(line))policyRejected.set(true);
+                if(mxSession&&com.opensaab.usb.MxSessionOutcome.rejectedLine(line)){
+                    if(com.opensaab.usb.MxSessionOutcome.programmingPaused(line))mxProgrammingPause=com.opensaab.usb.PolicyBlock.fromLine(line);
+                    policyRejected.set(true);
+                }
                 if(com.opensaab.usb.SupportReports.retainProcessLogLine(saved,line)) { byte[] bytes=(line+"\n").getBytes(StandardCharsets.UTF_8);output.write(bytes);saved+=bytes.length; }
                 if(startup!=null && line.startsWith("STARTUP_READY:")) {
                     startup.ready(line.substring("STARTUP_READY:".length()));

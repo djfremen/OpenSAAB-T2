@@ -65,9 +65,15 @@ public class ChipsoftCommandGateTest {
         }
         for(int n=0;n<sps.length;n++){check(!ChipsoftCommandGate.nativeRead(java.util.Arrays.copyOf(sps,n)));checks++;}
         byte[] badSps=sps.clone();badSps[6]^=1;check(!ChipsoftCommandGate.nativeRead(badSps));checks++;
-        for(byte[] original:new byte[][]{sps,key,symbol,audible,request(0x241,2,0x10,3),request(0x241,2,0x27,0x0c),hsRequest(0x101,0xfe,1,0xa5),request(0x242,0x21,1,2,3,4,5,6,7)}){
+        for(byte[] original:new byte[][]{sps,key,symbol,audible,request(0x241,2,0x10,3),request(0x241,2,0x27,0x0c),request(0x241,2,0x27,1),hsRequest(0x7e0,1,4),hsRequest(0x7e0,2,0x1a,0x90),hsRequest(0x7e0,3,0xaa,1,1),request(0x242,0x21,0xa5,0x34,0x36,0x37),request(0x242,4,0x27,2,0xa5,0x34),request(0x242,0x21,1,2,3,4,5,6,7)}){
             check(ChipsoftCommandGate.fullNative(original));checks++;
         }
+        for(int service:new int[]{0xa5,0x34,0x36,0x37}){
+            for(byte[] paused:new byte[][]{hsRequest(0x101,0xfe,2,service,1),hsRequest(0x7e0,2,service,1),request(0x241,1,service),hsRequest(0x7e0,0x10,0x82,service,0),hsRequest(0x101,0xfe,0x10,0x82,service)}){
+                check(!ChipsoftCommandGate.fullNative(paused));check(ChipsoftCommandGate.programmingService(paused)==service);checks+=2;
+            }
+        }
+        check(ChipsoftCommandGate.programmingService(sps)==-1);check(ChipsoftCommandGate.programmingService(hex("0100000000000000"))==-1);checks+=2;
         check(!ChipsoftCommandGate.fullNative(badSps));checks++;
         check(!ChipsoftCommandGate.fullNative(hsRequest(0x800,1,0xa2)));checks++;
         for(int n=0;n<sps.length;n++){check(!ChipsoftCommandGate.fullNative(java.util.Arrays.copyOf(sps,n)));checks++;}

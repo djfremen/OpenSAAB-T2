@@ -365,6 +365,7 @@ impl Backend for Bridge {
         // Full native mode removes the diagnostic-service allowlist only.
         // Keep physical route, frame-size and wire-encoding validation.
         crate::chipsoft_channel::transmit(controller, &tx)?;
+        crate::adapters::common::policy::check_programming("chipsoft", controller, tx.frame.id, &tx.frame.data)?;
         if !self.full_native
             && !self
                 .gate

@@ -6,6 +6,9 @@ public final class MxSessionOutcomeTest {
     public static void main(String[] args)throws Exception{
         String recorded="\u001b[33m[ 37.190s | CANDI] [WARN ] Native adapter stopped: STN original-firmware session policy rejected request\u001b[0m";
         check(MxSessionOutcome.rejectedLine(recorded),"Captured owner rejection lost in ANSI log");
+        String paused="Native adapter stopped: Programming safety pause blocked before vehicle: adapter=mxplus controller=0 CAN_ID=7E0 service=A5; no ECU rejection";
+        check(MxSessionOutcome.rejectedLine(paused)&&MxSessionOutcome.programmingPaused(paused),"Programming pause became a crash");
+        check(!MxSessionOutcome.programmingPaused(recorded)&&!MxSessionOutcome.programmingPaused(null),"Mode rejection treated as a programming pause");
         for(String other:new String[]{"Native adapter stopped: STN transmit queue full/closed","Native adapter stopped: Bluetooth disconnected","Emulation stopped unexpectedly", ""})
             check(!MxSessionOutcome.rejectedLine(other),"Real/unknown failure suppressed: "+other);
         check(!MxSessionOutcome.rejectedLine(null),"Missing evidence classified as rejection");

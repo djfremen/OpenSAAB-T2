@@ -5,9 +5,15 @@ import java.util.Arrays;
 
 /** Exact raw receive controls only. No queued/committed CAN writes permitted. */
 public final class ChipsoftCommandGate {
-    /** Original-firmware control: validate USB/CAN framing, not diagnostic services. */
+    /** Original-firmware control: validate USB/CAN framing; only module programming is refused by service. */
     public static boolean fullNative(byte[] wire){
-        if(receive(wire))return true;
+        return receive(wire) || transmit(wire) && programmingService(wire)<0;
+    }
+    /** Paused programming service in one valid CAN transmit packet, or -1. */
+    public static int programmingService(byte[] wire){
+        return transmit(wire)?ProgrammingGuard.service(((wire[30]&255)<<8)|(wire[31]&255),wire,32,wire.length-32):-1;
+    }
+    private static boolean transmit(byte[] wire){
         if(wire.length<32 || wire.length>40 || u16(wire,0)!=15 || u16(wire,2)!=wire.length-8 || u16(wire,4)!=0)return false;
         int sum=0;for(int i=8;i<wire.length;i++)sum+=wire[i]&255;if((sum&65535)!=u16(wire,6))return false;
         int protocol=u32(wire,12),flags=u32(wire,22),n=u16(wire,20)-4;

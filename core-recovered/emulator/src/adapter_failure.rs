@@ -70,6 +70,10 @@ pub fn classify(raw: &str, last_tx: Option<&TxContext>) -> Value {
     let raw_short: String = raw.chars().take(300).collect();
     let tx = last_tx.map(|t| json!({"controller":t.controller,"bus":t.bus,"wake":t.wake,"id":format!("{:03X}",t.id),"dlc":t.dlc}));
     let out = |kind: &str, title: &str, message: String| json!({"schema":1,"kind":kind,"title":title,"message":message,"adapter_error":raw_short,"last_tx":tx,"ecu_rejected":false});
+    if raw.contains("Programming safety pause blocked before vehicle:") {
+        return out("programming_paused", "Programming is paused for safety",
+            "The original software asked to start module programming. OpenSAAB stopped before sending that request; the module did not reject it. Programming stays unavailable in this beta until bench recovery is verified. If the menu had already begun a module change, read codes again before relying on that module.".into());
+    }
     if let Some(rest) = raw.split("command guard blocked before USB:").nth(1) {
         let message = if rest.contains("controller=2 CAN_ID=241 service=AE profile=Read;") {
             "The ignition-key test requires Full native control. This session was read-only, so OpenSAAB stopped before sending the request. The ECU did not reject it.\n\nChoose Connect and start, select Full native control, then retry Check Ignition Key Status. The previous session and its logs have been saved."

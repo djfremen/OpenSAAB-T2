@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Original CANdi requests over Android-owned Chipsoft USB. No ECU client here.
 use crate::{
-    adapters::common::policy::{CommandGate, Profile},
+    adapters::common::policy::{check_programming, CommandGate, Profile},
     adapters::common::usb::SocketUsb,
     can_adapter::{Backend, CompletionSource, Event},
     candi_cpu::{CanFrame, CanTransmission},
@@ -374,6 +374,7 @@ impl Backend for Bridge {
         // Full native mode removes the diagnostic-service allowlist only.
         // Keep physical route, frame-size and wire-encoding validation.
         crate::chipsoft_channel::transmit(controller, &tx)?;
+        check_programming("chipsoft", controller, tx.frame.id, &tx.frame.data)?;
         if !self.full_native
             && !self
                 .gate
@@ -494,6 +495,16 @@ mod key_status_tests {
             bridge.transmit(2, tx.clone()).unwrap();
             assert_eq!(commands.try_recv().unwrap().1.frame.data, data);
         }
+        for full in [true, false] {
+            bridge.full_native = full;
+            for service in [0xa5, 0x34, 0x36, 0x37] {
+                tx.frame.data = vec![2, service, 1, 0, 0, 0, 0, 0];
+                let error = bridge.transmit(2, tx.clone()).unwrap_err();
+                assert!(error.starts_with("Programming safety pause blocked before vehicle: adapter=chipsoft"), "{error}");
+                assert!(commands.try_recv().is_err());
+            }
+        }
+        bridge.full_native = true;
         tx.frame.extended = true;
         assert!(bridge.transmit(2, tx.clone()).is_err());
         tx.frame.extended = false;

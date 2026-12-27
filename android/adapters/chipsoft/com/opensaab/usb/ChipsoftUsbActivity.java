@@ -51,6 +51,7 @@ public final class ChipsoftUsbActivity extends Activity {
     volatile boolean securityHandoff; boolean pending,foreground;
     volatile ServerSocket server; volatile Socket client;
     volatile boolean unexpectedDisconnect;
+    private volatile PolicyBlock pausedProgramming;
     final RequestGate requests=new RequestGate(); String permission;long permissionEpoch;
     final BroadcastReceiver receiver=new BroadcastReceiver(){
         public void onReceive(Context c,Intent i){
@@ -313,7 +314,7 @@ public final class ChipsoftUsbActivity extends Activity {
         long epoch=requests.begin();if(manager.hasPermission(selected))start(selected,epoch);
         else {pending=true;permissionEpoch=epoch;Intent i=new Intent(permission).setPackage(getPackageName()).putExtra("epoch",epoch);manager.requestPermission(selected,PendingIntent.getBroadcast(this,(int)epoch,i,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT));log("Waiting for Android USB permission");}
     }
-    void start(UsbDevice d,long epoch){if(!foreground || !requests.consume(epoch) || !running.compareAndSet(false,true))return;cancelled=false;mcpProcess=null;nativeDirectory=null;nativeStop.reset();sessionCleanupConfirmed=false;securityHandoff=false;unexpectedDisconnect=false;long generation=vehicleGeneration;
+    void start(UsbDevice d,long epoch){if(!foreground || !requests.consume(epoch) || !running.compareAndSet(false,true))return;cancelled=false;mcpProcess=null;nativeDirectory=null;nativeStop.reset();sessionCleanupConfirmed=false;securityHandoff=false;unexpectedDisconnect=false;pausedProgramming=null;long generation=vehicleGeneration;
         if(vinSummary!=null)vinSummary.setText("Reading VIN from vehicle…");
         if(engineCodes!=null)engineCodes.setText("Reading fresh VIN, then engine codes…");
         new Thread(()->probe(d,nativeFirmware || dtcRead,null,generation),"chipsoft-usb").start();}
@@ -407,6 +408,13 @@ public final class ChipsoftUsbActivity extends Activity {
                         byte[] bytes=UsbBridgeCodec.unhex(cmd.substring(3));
                         if(++transmits>(nativeFirmware?250000:5000) && !fullNative)throw new IOException("USB command budget exhausted (includes receive polling)");
                         if(bytes.length>1 && bytes[0]==15 && bytes[1]==0 && ++diagnosticTransmits>5000 && !fullNative)throw new IOException("Diagnostic transmission budget exhausted");
+                        int programming=ChipsoftCommandGate.programmingService(bytes);
+                        if(programming>=0){
+                            // Backstop for the Rust guard: no USB write, but let its worker close the adapter.
+                            pausedProgramming=PolicyBlock.fromLine(ProgrammingGuard.refusal("chipsoft",programming));
+                            log(ProgrammingGuard.refusal("chipsoft",programming));
+                            out.println(ProgrammingGuard.REPLY);if(out.checkError())throw new IOException("Programming pause controller disconnected");continue;
+                        }
                         if(!(dtcRead?ChipsoftCommandGate.engineDtc(bytes):fullNative?ChipsoftCommandGate.fullNative(bytes):vinCheck?ChipsoftCommandGate.vinProbe(bytes):audible?ChipsoftCommandGate.audible(bytes):symbolOnly?ChipsoftCommandGate.symbolOnly(bytes):seeds?ChipsoftCommandGate.seeds(bytes):keyStatus?ChipsoftCommandGate.keyStatus(bytes):nativeFirmware?ChipsoftCommandGate.nativeRead(bytes):receiveTest?ChipsoftCommandGate.receive(bytes):cmd.equals("TX 0100000000000000")&&!sent))throw new IOException("Chipsoft command gate rejected request");
                         if(dtcRead && bytes[0]==15 && diagnosticTransmits>3)throw new IOException("Engine DTC request budget exceeded");
                         if(vinCheck && bytes[0]==15 && (diagnosticTransmits>2 || (bytes[32]&255)!=(diagnosticTransmits==1?2:0x30)))throw new IOException("VIN request/flow-control budget exceeded");
@@ -471,8 +479,10 @@ public final class ChipsoftUsbActivity extends Activity {
             progress.cleanup(childExit,forcedTermination,usbRelease,protocolCleanup,cleanUserStop);
             // Read-only refusals end the native run; explain them and offer Full instead of a generic stop.
             // Offer the restart only after a confirmed USB release and a normal child exit.
-            final PolicyBlock blocked=nativeFirmware&&!vinCheck&&!fullNative&&!seeds&&!keyStatus&&!symbolOnly&&!audible&&!cancelled&&!unexpectedDisconnect&&!forcedTermination&&"succeeded".equals(usbRelease)?PolicyBlock.scan(new File(run,"rust.log")):null;
-            if(blocked!=null)log("POLICY_BLOCKED adapter=chipsoft service="+blocked.service+" can_id="+blocked.canId+" profile=Read vehicle_tx=false");
+            final boolean normalEnd=nativeFirmware&&!cancelled&&!unexpectedDisconnect&&!forcedTermination&&"succeeded".equals(usbRelease);
+            if(normalEnd&&pausedProgramming==null)pausedProgramming=PolicyBlock.scanProgramming(new File(run,"rust.log"));
+            final PolicyBlock blocked=normalEnd&&pausedProgramming!=null?pausedProgramming:nativeFirmware&&!vinCheck&&!fullNative&&!seeds&&!keyStatus&&!symbolOnly&&!audible&&!cancelled&&!unexpectedDisconnect&&!forcedTermination&&"succeeded".equals(usbRelease)?PolicyBlock.scan(new File(run,"rust.log")):null;
+            if(blocked!=null)log("POLICY_BLOCKED adapter=chipsoft service="+blocked.service+" can_id="+blocked.canId+" profile="+(blocked.programming?"any":"Read")+" vehicle_tx=false");
             // A policy stop or clean compatibility rejection already recorded the process exit; don't overwrite with CLEANUP_FAILED.
             if(!clean && !cancelled && !nativeStop.pending() && blocked==null && !sessionCleanupConfirmed){progress.finish(ConnectionAttempt.Outcome.FAILED,ConnectionAttempt.Reason.CLEANUP_FAILED);}
             if(vinCheck && identified==null && !cancelled){progress.finish(ConnectionAttempt.Outcome.FAILED,ConnectionAttempt.Reason.VIN_UNAVAILABLE);}
