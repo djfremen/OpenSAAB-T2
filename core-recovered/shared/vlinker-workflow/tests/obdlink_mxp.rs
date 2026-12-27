@@ -60,7 +60,7 @@ fn run(mode: &str, changed: Option<(&str,&str)>) -> (Value,Vec<String>) {
     }
 }
 #[test] fn rejected_identity_firmware_or_readback_sends_no_vehicle_request() {
-    for bad in [("AT","AT\r?\r>garbage"),("ATI","ATI\rgarbage\r>"),("ATI","TI\r?\r\r>"),("ATD","?\r>"),("STDI","OBDLink LX\r>"),("STI","STN2256 v5.13.1\r>"),("STPR","31\r>"),("STPBRR","125000\r>")] {
+    for bad in [("AT","AT\r?\r>garbage"),("ATI","ATI\rgarbage\r>"),("ATI","TI\r?\r\r>"),("ATD","?\r>"),("STDI","OBDLink LX\r>"),("STDI","OBDLink MX+\r>"),("STDI","OBDLink MX+ bad\r>"),("STI","STN2256 v5.13.1\r>"),("STI","STN2255 v5.12.3\r>"),("STI","STN2255 v5.013.1\r>"),("STPR","31\r>"),("STPBRR","125000\r>")] {
         let (v,commands)=run("vin",Some(bad));assert_eq!(v["state"],"failed","{bad:?} {v}");
         assert!(!commands.iter().any(|c|c.as_str()==VIN_REQUEST));assert!(v["result"].is_null());
     }

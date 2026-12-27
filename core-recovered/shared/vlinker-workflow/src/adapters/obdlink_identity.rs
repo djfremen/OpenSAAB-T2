@@ -19,13 +19,15 @@ fn numbers(text: &str, minimum: usize, maximum: usize) -> Option<Vec<u32>> {
     parts
         .into_iter()
         .map(|p| {
-            ((1..=3).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
+            ((1..=3).contains(&p.len())
+                && p.bytes().all(|b| b.is_ascii_digit())
+                && !(p.len() > 1 && p.starts_with('0')))
                 .then(|| p.parse().ok())
                 .flatten()
         })
         .collect()
 }
-/// STN2255 v5.12 and later v5 releases. Another chip, major version, older or
+/// STN2255 v5.12.4 and later v5 releases. Another chip, major version, older or
 /// malformed reply returns None and must stop before any vehicle request.
 pub fn firmware(reply: &str) -> Option<Support> {
     let words: Vec<_> = reply.split_whitespace().collect();
@@ -35,7 +37,8 @@ pub fn firmware(reply: &str) -> Option<Support> {
     let v = numbers(version.strip_prefix('v')?, 3, 3)?;
     match v[..] {
         [5, 12, 4] => Some(Support::Tested),
-        [5, minor, _] if minor >= 12 => Some(Support::Untested),
+        [5, 12, patch] if patch > 4 => Some(Support::Untested),
+        [5, minor, _] if minor >= 13 => Some(Support::Untested),
         _ => None,
     }
 }

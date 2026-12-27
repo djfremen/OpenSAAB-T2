@@ -32,9 +32,12 @@ use std::{
 mod obdlink_identity;
 
 /// STSN identifies one physical unit, not a capability; never pin its value.
+/// Require at least one digit so STN status words like STOPPED or SEARCHING cannot pass.
 fn serial_number(reply: &str) -> bool {
     let s = reply.trim();
-    (6..=32).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric())
+    (6..=32).contains(&s.len())
+        && s.bytes().all(|b| b.is_ascii_alphanumeric())
+        && s.bytes().any(|b| b.is_ascii_digit())
 }
 
 fn encode(controller: usize, tx: &CanTransmission) -> Result<String, String> {

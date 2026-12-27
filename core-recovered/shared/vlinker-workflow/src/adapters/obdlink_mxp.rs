@@ -12,7 +12,7 @@ pub const STARTUP: &[&str] = &[
     "ATSH7E0", "ATCRA7E8", "ATFCSH7E0", "ATFCSD300000", "ATFCSM1",
     mic::VIN_REQUEST, "STPC",
 ];
-fn matches_product(product: &str) -> bool { mic::product_matches(product, "OBDLINK MX+", false) }
+fn matches_product(product: &str) -> bool { obdlink_identity::hardware(product).is_some() }
 fn firmware(firmware: &str) -> bool { obdlink_identity::firmware(firmware).is_some() }
 pub const PROFILE: Profile = Profile {
     id: "obdlink_mxp", label: "OBDLink MX+",

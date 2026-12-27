@@ -441,9 +441,11 @@ fn newer_adapters_continue_with_a_notice_and_any_serial_number() {
 fn unrecognized_identity_stops_before_can_setup() {
     let (f, h, s) = ("STN2255 v5.12.4", "OBDLink MX+ r3.1.3", "225599990001");
     for (sti, stdi, stsn, command) in [
-        ("STN2255 v5.11.9", h, s, "STI"), ("STN2255 v6.0.0", h, s, "STI"),
+        ("STN2255 v5.11.9", h, s, "STI"), ("STN2255 v5.12.3", h, s, "STI"),
+        ("STN2255 v5.013.1", h, s, "STI"), ("STN2255 v6.0.0", h, s, "STI"),
         ("STN2256 v5.13.1", h, s, "STI"), ("STN2255 v5.13", h, s, "STI"), ("?", h, s, "STI"),
-        (f, "OBDLink LX r3.1.3", s, "STDI"), (f, "OBDLink MX+", s, "STDI"), (f, h, "?", "STSN"),
+        (f, "OBDLink LX r3.1.3", s, "STDI"), (f, "OBDLink MX+", s, "STDI"),
+        (f, "OBDLink MX+ bad", s, "STDI"), (f, h, "?", "STSN"), (f, h, "STOPPED", "STSN"),
     ] {
         let (result, commands, _) = identity_setup(sti, stdi, stsn);
         assert!(result.unwrap_err().contains(&format!("readback rejected {command}")));
