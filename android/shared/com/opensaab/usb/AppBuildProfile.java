@@ -18,6 +18,7 @@ public final class AppBuildProfile {
     public static String installedVersion(Context c){try{return c.getPackageManager().getPackageInfo(c.getPackageName(),0).versionName;}catch(Exception e){return "unknown";}}
     public static String programName(Context c){
         String version=installedVersion(c);boolean modern=false;
+        if("com.opensaab.checker".equals(c.getPackageName()))return "OpenSAAB Setup "+version+" Universal";
         try{String[] parts=version.split("-",2)[0].split("\\.");modern=Integer.parseInt(parts[0])>0||Integer.parseInt(parts[1])>=3;}catch(Exception unknown){}
         return "OpenSAAB "+version+" "+(modern?(isHeadunit32(c)?"Android (32-bit Legacy)":"Android (64-bit)"):(isHeadunit32(c)?"ARM32":"ARM64"));
     }

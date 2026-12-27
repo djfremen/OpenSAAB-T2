@@ -77,7 +77,7 @@ public final class SetupRelease {
         for(int i=0;i<5;i++){
             String host=u.getHost();boolean allowed=asset?(host.equals("github.com")||host.equals("release-assets.githubusercontent.com")||host.equals("objects.githubusercontent.com")):host.equals("www.opensaab.com");
             if(!"https".equals(u.getProtocol())||!allowed||u.getUserInfo()!=null||(u.getPort()!=-1&&u.getPort()!=443))throw new IOException("Untrusted download destination");
-            HttpURLConnection c=(HttpURLConnection)u.openConnection();c.setConnectTimeout(15000);c.setReadTimeout(30000);c.setInstanceFollowRedirects(false);c.setRequestProperty("User-Agent","OpenSAAB-Setup/0.3.5");
+            HttpURLConnection c=(HttpURLConnection)u.openConnection();c.setConnectTimeout(15000);c.setReadTimeout(30000);c.setInstanceFollowRedirects(false);c.setRequestProperty("User-Agent","OpenSAAB-Setup/0.3.6");
             int code;try{code=c.getResponseCode();}catch(Exception e){c.disconnect();throw e;}
             if(code==200)return c;
             String location=c.getHeaderField("Location");c.disconnect();
