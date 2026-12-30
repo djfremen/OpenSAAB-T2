@@ -53,6 +53,40 @@ impl Transport {
     }
 }
 use crate::adapters::common::policy::KeyStatusGate;
+const CHIPSOFT_RX_FLAG_TX_ECHO: u32 = 0x0001;
+const CHIPSOFT_RX_FLAG_START_OF_MESSAGE: u32 = 0x0002;
+const CHIPSOFT_RX_FLAG_RX_BREAK: u32 = 0x0004;
+const CHIPSOFT_RX_FLAG_TX_INDICATION: u32 = 0x0008;
+const CHIPSOFT_RX_FLAG_CAN_29BIT: u32 = 0x0100;
+const CHIPSOFT_RX_FLAG_SW_CAN_HV_RX: u32 = 0x0400;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChipsoftRxAction {
+    Deliver { extended: bool },
+    Ignore(&'static str),
+}
+
+fn classify_chipsoft_rx(protocol: u32, flags: u32) -> Result<ChipsoftRxAction, String> {
+    if flags & (CHIPSOFT_RX_FLAG_TX_ECHO | CHIPSOFT_RX_FLAG_TX_INDICATION) != 0 {
+        return Ok(ChipsoftRxAction::Ignore("tx_echo_or_indication"));
+    }
+    if flags & (CHIPSOFT_RX_FLAG_START_OF_MESSAGE | CHIPSOFT_RX_FLAG_RX_BREAK) != 0 {
+        return Ok(ChipsoftRxAction::Ignore("bus_status_flag"));
+    }
+    let allowed = CHIPSOFT_RX_FLAG_CAN_29BIT
+        | if protocol == 0x8008 {
+            CHIPSOFT_RX_FLAG_SW_CAN_HV_RX
+        } else {
+            0
+        };
+    if flags & !allowed != 0 {
+        return Err(format!("Unverified Chipsoft RX flags {flags:08X}"));
+    }
+    Ok(ChipsoftRxAction::Deliver {
+        extended: flags & CHIPSOFT_RX_FLAG_CAN_29BIT != 0,
+    })
+}
+
 pub struct Bridge {
     input: Option<SyncSender<(usize, CanTransmission)>>,
     output: Receiver<Event>,
@@ -195,8 +229,8 @@ impl Bridge {
             }
         )
         .map_err(|e| e.to_string())?;
-        let (input, commands) = mpsc::sync_channel::<(usize, CanTransmission)>(16);
-        let (events, output) = mpsc::sync_channel(4096);
+        let (input, commands) = mpsc::sync_channel::<(usize, CanTransmission)>(128);
+        let (events, output) = mpsc::sync_channel(8192);
         let (failed, errors) = mpsc::sync_channel(1);
         let (ready, started) = mpsc::sync_channel(1);
         let stop = Arc::new(AtomicBool::new(false));
@@ -216,7 +250,7 @@ impl Bridge {
                     {
                         return Err(error.into());
                     }
-                    for _ in 0..16 {
+                    for _ in 0..32 {
                         match commands.try_recv() {
                             Ok((controller, tx)) => {
                                 if let Some(p) = &worker_policy {
@@ -264,18 +298,13 @@ impl Bridge {
                                 return Err(error.into());
                             }
                             let controller = if raw.protocol == 5 { 0 } else { 2 };
-                            if raw.flags & 1 != 0 {
-                                continue;
-                            } // never feed an echo back as ECU traffic
-                            if raw.flags & !0x100 != 0 {
-                                return Err(format!(
-                                    "Unverified Chipsoft RX flags {:08X}",
-                                    raw.flags
-                                ));
-                            }
+                            let extended = match classify_chipsoft_rx(raw.protocol, raw.flags)? {
+                                ChipsoftRxAction::Ignore(_) => continue,
+                                ChipsoftRxAction::Deliver { extended } => extended,
+                            };
                             let frame = CanFrame {
                                 id: raw.id,
-                                extended: raw.flags & 0x100 != 0,
+                                extended,
                                 rtr: false,
                                 dlc: raw.data.len() as u8,
                                 data: raw.data,
@@ -418,6 +447,19 @@ impl Drop for Bridge {
 #[cfg(test)]
 mod key_status_tests {
     use super::*;
+    #[test]
+    fn chipsoft_rx_flags_tolerate_swcan_hv_and_ignore_echo_or_status_while_rejecting_unknown() {
+        assert_eq!(classify_chipsoft_rx(5, 0), Ok(ChipsoftRxAction::Deliver { extended: false }));
+        assert_eq!(classify_chipsoft_rx(5, 0x0100), Ok(ChipsoftRxAction::Deliver { extended: true }));
+        assert_eq!(classify_chipsoft_rx(0x8008, 0x0400), Ok(ChipsoftRxAction::Deliver { extended: false }));
+        assert_eq!(classify_chipsoft_rx(0x8008, 0x0500), Ok(ChipsoftRxAction::Deliver { extended: true }));
+        assert!(classify_chipsoft_rx(5, 0x0400).is_err());
+        assert_eq!(classify_chipsoft_rx(0x8008, 0x0001), Ok(ChipsoftRxAction::Ignore("tx_echo_or_indication")));
+        assert_eq!(classify_chipsoft_rx(0x8008, 0x0008), Ok(ChipsoftRxAction::Ignore("tx_echo_or_indication")));
+        assert_eq!(classify_chipsoft_rx(0x8008, 0x0002), Ok(ChipsoftRxAction::Ignore("bus_status_flag")));
+        assert_eq!(classify_chipsoft_rx(0x8008, 0x0004), Ok(ChipsoftRxAction::Ignore("bus_status_flag")));
+        assert!(classify_chipsoft_rx(0x8008, 0x8000).unwrap_err().contains("Unverified Chipsoft RX flags"));
+    }
     #[test]
     fn cdc_and_android_share_session_modes_without_combining_policies() {
         for serial in [false, true] {

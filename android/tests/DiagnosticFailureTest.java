@@ -14,6 +14,15 @@ public final class DiagnosticFailureTest {
         check(DiagnosticFailure.classify("Native adapter stopped: Nano adapter status 9B on channel 1 sequence 61; private").equals("nano_rx_status_frame"));
         check(DiagnosticFailure.classify("Unverified Nano RX flags or extended identifier private").equals("nano_rx_unverified"));
         check(DiagnosticFailure.classify("MDI serial retrieval timed out; private").equals("mdi_discovery_timeout"));
+        check(DiagnosticFailure.classify("Native adapter stopped: Chipsoft opcode=000F status=001D").equals("adapter_status_error"));
+        check(DiagnosticFailure.classify("Native adapter stopped: Unverified Chipsoft RX flags 00008000").equals("chipsoft_rx_flags_unverified"));
+        check(DiagnosticFailure.classify("Native adapter stopped: Chipsoft receive queue full").equals("chipsoft_rx_queue_full"));
+        check(DiagnosticFailure.classify("Native adapter stopped: Chipsoft transmit queue full").equals("chipsoft_tx_queue_full"));
+        check(DiagnosticFailure.classify("Native adapter stopped: Live CANdi receive staging queue full; no silent frame discard").equals("candi_receive_staging_full"));
+        check(DiagnosticFailure.classify("Native adapter stopped: Unexpected Chipsoft transmit result").equals("chipsoft_tx_reply_unexpected"));
+        check(DiagnosticFailure.classify("Native adapter stopped: Unsupported native CAN controller, timing or electrical route").equals("candi_electrical_route_unsupported"));
+        check(DiagnosticFailure.classify("Native adapter stopped: Programming safety pause blocked before vehicle: adapter=chipsoft service=A5").equals("programming_safety_paused"));
+        check(DiagnosticFailure.classify("Native adapter stopped: unknown fallback").equals("nano_native_stopped"));
         System.out.println("PASS: fixed failure taxonomy distinguishes firmware validation, adapter status and missing files; no raw values exported");
     }
 }

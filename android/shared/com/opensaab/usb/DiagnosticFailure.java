@@ -19,7 +19,24 @@ public final class DiagnosticFailure {
         if(lower.contains("nano serial device disconnected"))return "nano_serial_disconnected";
         if(lower.contains("unexpected 1-byte")||lower.contains("nano adapter status"))return "nano_rx_status_frame";
         if(lower.contains("unverified nano rx flags or extended identifier"))return "nano_rx_unverified";
-        if(lower.contains("command guard blocked before usb"))return "command_policy_rejected";
+        if(lower.contains("command guard blocked before usb")||text.contains("Chipsoft command gate rejected request")||text.contains("Chipsoft command guard blocked"))return "command_policy_rejected";
+        if(lower.contains("programming safety pause blocked"))return "programming_safety_paused";
+        if(lower.contains("unverified chipsoft rx flags"))return "chipsoft_rx_flags_unverified";
+        if(lower.contains("chipsoft receive queue full"))return "chipsoft_rx_queue_full";
+        if(lower.contains("chipsoft transmit queue full"))return "chipsoft_tx_queue_full";
+        if(lower.contains("chipsoft completion queue full"))return "chipsoft_completion_queue_full";
+        if(lower.contains("live candi receive staging queue full"))return "candi_receive_staging_full";
+        if(lower.contains("unexpected chipsoft transmit result"))return "chipsoft_tx_reply_unexpected";
+        if(lower.contains("unsupported native can controller")||lower.contains("unverified swcan electrical"))return "candi_electrical_route_unsupported";
+        if(lower.contains("chipsoft receive budget exceeded"))return "chipsoft_rx_budget_exceeded";
+        if(lower.contains("chipsoft worker ended"))return "chipsoft_worker_ended";
+        if(lower.contains("unexpected chipsoft reply sequence"))return "chipsoft_reply_sequence_unexpected";
+        if(text.contains("Chipsoft opcode="))return "adapter_status_error";
+        if(text.contains("Chipsoft deadline")||text.contains("Chipsoft identification deadline expired"))return "adapter_deadline";
+        if(text.contains("Chipsoft stream requires reopening"))return "adapter_reopen_required";
+        if(text.contains("Chipsoft native session expired"))return "session_time_limit";
+        if(text.contains("Chipsoft cleanup incomplete"))return "adapter_cleanup_incomplete";
+        if(text.contains("Chipsoft startup failed"))return "adapter_startup_failed";
         if(lower.contains("non-zero rx flag"))return "nano_rx_flags_error";
         if(lower.contains("29-bit")||lower.contains("29 bits")||lower.contains("extended can id"))return "nano_extended_can_id";
         if(lower.contains("nano")&&(lower.contains("session budget")||lower.contains("1,000,000")))return "nano_session_budget";
@@ -34,14 +51,7 @@ public final class DiagnosticFailure {
         if(text.contains("Incomplete USB write"))return "usb_write_incomplete";
         if(text.contains("USB request failed/detached"))return "usb_read_detached";
         if(text.contains("Controller disconnected"))return "local_bridge_disconnected";
-        if(text.contains("Chipsoft command gate rejected request")||text.contains("Chipsoft command guard blocked"))return "command_policy_rejected";
         if(text.contains("Missing original firmware:")||text.contains("Firmware setup needed:"))return "firmware_missing";
-        if(text.contains("Chipsoft opcode="))return "adapter_status_error";
-        if(text.contains("Chipsoft deadline")||text.contains("Chipsoft identification deadline expired"))return "adapter_deadline";
-        if(text.contains("Chipsoft stream requires reopening"))return "adapter_reopen_required";
-        if(text.contains("Chipsoft native session expired"))return "session_time_limit";
-        if(text.contains("Chipsoft cleanup incomplete"))return "adapter_cleanup_incomplete";
-        if(text.contains("Chipsoft startup failed"))return "adapter_startup_failed";
         return "unclassified";
     }
     private DiagnosticFailure(){}
