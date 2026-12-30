@@ -229,6 +229,55 @@ class SupportVideoUploadTests(unittest.TestCase):
         self.assertEqual(404, self.client.get(f'/api/admin/support/reports/{self.report_id}/video', headers=auth).status_code)
         self.assertEqual(404, self.client.get(f'/api/admin/support/reports/{self.report_id}/video/download', headers=auth).status_code)
 
+    def test_archive_opt_in_retention_and_validation(self):
+        clip = fake_mp4(b'mp42', b'archive-opt-in-bytes' * 32)
+        digest = hashlib.sha256(clip).hexdigest()
+        # Reject unknown retention policy
+        bad = self.upload(clip, headers={
+            'X-OpenSAAB-Consent': 'support-video-v1',
+            'X-OpenSAAB-Retention': 'forever',
+            'Content-Type': 'video/mp4',
+        })
+        self.assertEqual(400, bad.status_code)
+
+        # Explicit opt-in stores under support-videos-archive/v1/ with archive_opt_in=True, retention_days=0
+        ok = self.upload(clip, headers={
+            'X-OpenSAAB-Consent': 'support-video-v1',
+            'X-OpenSAAB-Retention': 'archive-opt-in',
+            'Content-Type': 'video/mp4',
+        })
+        self.assertEqual(201, ok.status_code, ok.text)
+        body = ok.json()
+        self.assertTrue(body['stored'])
+        self.assertTrue(body['archive_opt_in'])
+        self.assertEqual('archive_opt_in', body['retention_policy'])
+        self.assertEqual(0, body['retention_days'])
+
+        expected_key = f'support-videos-archive/v1/{self.report_id}/{digest[:16]}.mp4'
+        self.assertIn(expected_key, self.store.objects)
+
+        # Idempotent retry preserves opt-in metadata
+        retry = self.upload(clip, headers={
+            'X-OpenSAAB-Consent': 'support-video-v1',
+            'X-OpenSAAB-Retention': 'archive-opt-in',
+            'Content-Type': 'video/mp4',
+        })
+        self.assertEqual(201, retry.status_code)
+        self.assertTrue(retry.json()['already_stored'])
+        self.assertTrue(retry.json()['archive_opt_in'])
+        self.assertEqual(0, retry.json()['retention_days'])
+
+        # Admin metadata and download work seamlessly for opted-in archive videos
+        auth = {'Authorization': 'Bearer test-only-admin'}
+        meta = self.client.get(f'/api/admin/support/reports/{self.report_id}/video', headers=auth)
+        self.assertEqual(200, meta.status_code)
+        self.assertTrue(meta.json()['archive_opt_in'])
+        self.assertEqual(expected_key, meta.json()['object_key'])
+
+        dl = self.client.get(f'/api/admin/support/reports/{self.report_id}/video/download', headers=auth)
+        self.assertEqual(200, dl.status_code)
+        self.assertEqual(clip, dl.content)
+
 
 if __name__ == '__main__':
     unittest.main()

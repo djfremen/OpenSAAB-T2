@@ -26,7 +26,7 @@ public final class SupportReportActivity extends androidx.fragment.app.FragmentA
         attachReceiptVideo=new Button(this);attachReceiptVideo.setText("Attach private video");attachReceiptVideo.setOnClickListener(v->Tech2VideoUploadUi.chooseAndUpload(this,review.receipt,this::refreshVideoAttachments));receiptPanel.addView(attachReceiptVideo);
         Button copyReceipt=new Button(this);copyReceipt.setText("Copy receipt");copyReceipt.setOnClickListener(v->((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("OpenSAAB report receipt",review.receipt)));receiptPanel.addView(copyReceipt);
         Button done=new Button(this);done.setText("Done");done.setOnClickListener(v->finish());receiptPanel.addView(done);receiptPanel.setVisibility(android.view.View.GONE);
-        TextView info=new TextView(this);info.setText("Tell us what happened and what you expected. We’ll prepare app/device details, connection stages and failure reasons, recent adapter event counts, memory/storage information, bounded execution addresses, evidence availability and separate process/USB cleanup results. New firmware sessions also record a small set of CPU, memory and display-file timing samples to help investigate slowness. Review the report, then send it privately to OpenSAAB over the internet. No account or email app is needed. Reports are stored in our Cloudflare storage and available to the project administrator, not posted to GitHub. Reports stay until an administrator deletes them. Your description is included; remove anything private you do not want to send. You can also copy or save a report without sending it.\n\nRaw traffic, VIN, security data and screenshots are excluded. Please avoid entering private codes in your description.\n\nAfter sending a report, you can optionally attach one private in-app MP4 video (up to 25 MiB, within 24 hours; expires after 30 days).\n\nThis does not upload anything automatically.");root.addView(info);
+        TextView info=new TextView(this);info.setText("Tell us what happened and what you expected. We’ll prepare app/device details, connection stages and failure reasons, recent adapter event counts, memory/storage information, bounded execution addresses, evidence availability and separate process/USB cleanup results. New firmware sessions also record a small set of CPU, memory and display-file timing samples to help investigate slowness. Review the report, then send it privately to OpenSAAB over the internet. No account or email app is needed. Reports are stored in our Cloudflare storage and available to the project administrator, not posted to GitHub. Reports stay until an administrator deletes them. Your description is included; remove anything private you do not want to send. You can also copy or save a report without sending it.\n\nRaw traffic, VIN, security data and screenshots are excluded. Please avoid entering private codes in your description.\n\nAfter sending a report, you can optionally attach one private in-app MP4 video (up to 25 MiB, within 24 hours; expires after 30 days unless you opt in to keep it privately for regression testing).\n\nThis does not upload anything automatically.");root.addView(info);
         try { JSONObject receipt=new JSONObject(new String(java.nio.file.Files.readAllBytes(new File(getFilesDir(),"last-support-upload.json").toPath()),java.nio.charset.StandardCharsets.UTF_8));
             String number=receipt.optString("report_id","");if(number.matches("OS-[a-f0-9]{24}")){TextView previous=new TextView(this);previous.setText("Last sent report: "+number);previous.setTextIsSelectable(true);root.addView(previous);
                 recentReportId=Tech2VideoUpload.recentReportId(getFilesDir(),System.currentTimeMillis());
@@ -64,7 +64,8 @@ public final class SupportReportActivity extends androidx.fragment.app.FragmentA
         if(receiptPanel!=null && !review.receipt.isEmpty()){
             String attached=Tech2VideoUpload.attachedVideoId(getFilesDir(),review.receipt);
             if(attached!=null){
-                receiptVideoStatus.setText("Private video attached: "+attached+" (expires in "+Tech2VideoUpload.RETENTION_DAYS+" days)");
+                String retention=Tech2VideoUpload.attachedVideoArchiveOptIn(getFilesDir(),review.receipt)?"kept for private regression archive":"expires in "+Tech2VideoUpload.RETENTION_DAYS+" days";
+                receiptVideoStatus.setText("Private video attached: "+attached+" ("+retention+")");
                 receiptVideoStatus.setVisibility(android.view.View.VISIBLE);
                 attachReceiptVideo.setVisibility(android.view.View.GONE);
             }else{
@@ -75,7 +76,8 @@ public final class SupportReportActivity extends androidx.fragment.app.FragmentA
         if(recentReportId!=null && attachRecentVideo!=null){
             String attached=Tech2VideoUpload.attachedVideoId(getFilesDir(),recentReportId);
             if(attached!=null){
-                recentVideoStatus.setText("Private video attached: "+attached+" (expires in "+Tech2VideoUpload.RETENTION_DAYS+" days)");
+                String retention=Tech2VideoUpload.attachedVideoArchiveOptIn(getFilesDir(),recentReportId)?"kept for private regression archive":"expires in "+Tech2VideoUpload.RETENTION_DAYS+" days";
+                recentVideoStatus.setText("Private video attached: "+attached+" ("+retention+")");
                 recentVideoStatus.setVisibility(android.view.View.VISIBLE);
                 attachRecentVideo.setVisibility(android.view.View.GONE);
             }else{

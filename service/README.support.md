@@ -78,6 +78,12 @@ support report via `POST /api/support/reports/{report_id}/video` with headers
   `GET /api/admin/support/reports/{report_id}/video` and stream the MP4 from
   `GET /api/admin/support/reports/{report_id}/video/download`. No public GET
   route exists.
-- **30-day R2 retention:** Before exposing video upload in a public release,
-  configure a Cloudflare R2 bucket lifecycle rule on prefix `support-videos/v1/`
-  (and optionally `support-videos-index/v1/`) to expire objects after **30 days**.
+- **30-day default & opt-in regression archive:** By default (or when
+  `X-OpenSAAB-Retention: 30-days` is sent), clips are stored under
+  `support-videos/v1/<report_id>/<sha16>.mp4` (`retention_days: 30`,
+  `archive_opt_in: false`) and covered by the 30-day R2 bucket lifecycle rule.
+  When a tester explicitly opts in (`X-OpenSAAB-Retention: archive-opt-in`),
+  the clip is stored under the separate `support-videos-archive/v1/<report_id>/<sha16>.mp4`
+  prefix (`retention_days: 0`, `retention_policy: "archive_opt_in"`,
+  `archive_opt_in: true`), exempt from the 30-day auto-expiry rule and eligible
+  for private local regression mirroring (deletion requests still apply).

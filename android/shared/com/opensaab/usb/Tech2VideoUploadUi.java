@@ -3,6 +3,10 @@ package com.opensaab.usb;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.widget.CheckBox;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
 import android.widget.Toast;
 import java.io.File;
 import java.io.IOException;
@@ -128,22 +132,37 @@ final class Tech2VideoUploadUi {
                             .show();
                     return;
                 }
+                ScrollView container = new ScrollView(activity);
+                LinearLayout body = new LinearLayout(activity);
+                body.setOrientation(LinearLayout.VERTICAL);
+                int pad = Math.round(activity.getResources().getDisplayMetrics().density * 20f);
+                body.setPadding(pad, pad / 2, pad, pad / 2);
+                TextView msg = new TextView(activity);
+                msg.setText("Report: " + reportId + "\nClip: " + readyLabel
+                        + "\n\nThis MP4 recording will be uploaded privately to OpenSAAB support storage for administrator review. "
+                        + "It is not posted publicly and expires automatically after " + Tech2VideoUpload.RETENTION_DAYS + " days by default."
+                        + "\n\nVIN privacy reminder: VINs are hidden by default, but if you tapped Show VIN while recording, "
+                        + "your VIN appears in this clip. Review the clip first if you are unsure."
+                        + "\n\nYour local copy stays on this device.");
+                body.addView(msg);
+                CheckBox archiveOptIn = new CheckBox(activity);
+                archiveOptIn.setChecked(false);
+                archiveOptIn.setPadding(0, pad / 2, 0, 0);
+                archiveOptIn.setText("Keep privately beyond " + Tech2VideoUpload.RETENTION_DAYS
+                        + " days in OpenSAAB's local test archive to help prevent future regressions (optional; you can request deletion anytime)");
+                body.addView(archiveOptIn);
+                container.addView(body);
                 new AlertDialog.Builder(activity)
                         .setTitle("Upload private video to OpenSAAB?")
-                        .setMessage("Report: " + reportId + "\nClip: " + readyLabel
-                                + "\n\nThis MP4 recording will be uploaded privately to OpenSAAB support storage for administrator review. "
-                                + "It is not posted publicly and expires automatically after " + Tech2VideoUpload.RETENTION_DAYS + " days."
-                                + "\n\nVIN privacy reminder: VINs are hidden by default, but if you tapped Show VIN while recording, "
-                                + "your VIN appears in this clip. Review the clip first if you are unsure."
-                                + "\n\nYour local copy stays on this device.")
+                        .setView(container)
                         .setNegativeButton("Cancel", null)
-                        .setPositiveButton("Upload video", (dialog, which) -> startUpload(activity, reportId, readyFile, onAttached))
+                        .setPositiveButton("Upload video", (dialog, which) -> startUpload(activity, reportId, readyFile, archiveOptIn.isChecked(), onAttached))
                         .show();
             });
         });
     }
 
-    private static void startUpload(Activity activity, String reportId, File clip, Runnable onAttached) {
+    private static void startUpload(Activity activity, String reportId, File clip, boolean archiveOptIn, Runnable onAttached) {
         if (!live(activity)) return;
         if (uploading) {
             Toast.makeText(activity, "A video upload is already in progress.", Toast.LENGTH_SHORT).show();
@@ -162,7 +181,7 @@ final class Tech2VideoUploadUi {
             String error = null;
             boolean savedLocal = false;
             try {
-                receipt = Tech2VideoUpload.send(reportId, clip);
+                receipt = Tech2VideoUpload.send(reportId, clip, archiveOptIn);
                 try {
                     Tech2VideoUpload.recordVideoReceipt(activity.getFilesDir(), receipt, clip.getName());
                     savedLocal = true;
@@ -186,11 +205,13 @@ final class Tech2VideoUploadUi {
                 if (!live(activity)) return;
                 if (done != null) {
                     if (onAttached != null) onAttached.run();
+                    String retentionLine = done.archiveOptIn
+                            ? "\n\nStored privately for administrator review and OpenSAAB's local regression archive (you can request deletion anytime)."
+                            : "\n\nStored privately for administrator review; expires automatically after " + done.retentionDays + " days.";
                     String detail = "Report: " + done.reportId
                             + "\nVideo receipt: " + done.videoId
                             + "\nSize: " + Tech2VideoUpload.formatSize(done.sizeBytes)
-                            + "\n\nStored privately for administrator review; expires automatically after "
-                            + done.retentionDays + " days."
+                            + retentionLine
                             + (persisted ? "" : "\n\nNote: Could not save the local receipt marker; keep this video receipt.");
                     new AlertDialog.Builder(activity)
                             .setTitle(done.alreadyStored ? "Video already received" : "Video received by OpenSAAB")

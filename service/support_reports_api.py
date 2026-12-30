@@ -499,11 +499,15 @@ REJECTION_PREFIX = 'metrics/support-rejections/v1/'
 INDEX_PREFIX = 'support-index/v1/'
 SUBMISSION_PREFIX = 'support-submissions/v1/'
 VIDEO_PREFIX = 'support-videos/v1/'
+VIDEO_ARCHIVE_PREFIX = 'support-videos-archive/v1/'
 VIDEO_INDEX_PREFIX = 'support-videos-index/v1/'
 MANIFEST_KEY = 'support-manifests/v1/trusted.json'
 VIDEO_MAX_BYTES = 25 * 1024 * 1024
 VIDEO_WINDOW_SECONDS = 86400
 VIDEO_RETENTION_DAYS = 30
+VIDEO_RETENTION_HEADER = 'X-OpenSAAB-Retention'
+VIDEO_RETENTION_DEFAULT = '30-days'
+VIDEO_RETENTION_ARCHIVE = 'archive-opt-in'
 VIDEO_BRANDS = frozenset({b'isom', b'iso2', b'mp41', b'mp42', b'avc1', b'M4V '})
 
 def _is_missing_object(exc):
@@ -894,7 +898,7 @@ def make_router(storage, bucket, admin_token, manifest_source=None, manifest_ttl
         if age > VIDEO_WINDOW_SECONDS:
             raise HTTPException(410, 'The 24-hour video upload window for this report has closed')
 
-    def save_video(report_id, digest, size, spool):
+    def save_video(report_id, digest, size, spool, archive_opt_in=False):
         client = configured()
         index_key = VIDEO_INDEX_PREFIX + report_id + '.json'
         try:
@@ -905,17 +909,23 @@ def make_router(storage, bucket, admin_token, manifest_source=None, manifest_ttl
             existing = None
         if isinstance(existing, dict):
             if existing.get('sha256') == digest:
+                existing_opt_in = bool(existing.get('archive_opt_in', False))
                 return {
                     'stored': True,
                     'already_stored': True,
                     'report_id': report_id,
                     'video_id': existing['video_id'],
                     'size_bytes': existing['size_bytes'],
-                    'retention_days': existing.get('retention_days', VIDEO_RETENTION_DAYS),
+                    'retention_days': existing.get('retention_days', 0 if existing_opt_in else VIDEO_RETENTION_DAYS),
+                    'retention_policy': existing.get('retention_policy', 'archive_opt_in' if existing_opt_in else '30_days'),
+                    'archive_opt_in': existing_opt_in,
                 }
             raise HTTPException(409, 'A video is already attached to this report')
         video_id = 'OSV-' + digest[:16]
-        video_key = VIDEO_PREFIX + report_id + '/' + digest[:16] + '.mp4'
+        prefix = VIDEO_ARCHIVE_PREFIX if archive_opt_in else VIDEO_PREFIX
+        retention_days = 0 if archive_opt_in else VIDEO_RETENTION_DAYS
+        retention_policy = 'archive_opt_in' if archive_opt_in else '30_days'
+        video_key = prefix + report_id + '/' + digest[:16] + '.mp4'
         meta = {
             'schema': 1,
             'report_id': report_id,
@@ -925,7 +935,9 @@ def make_router(storage, bucket, admin_token, manifest_source=None, manifest_ttl
             'content_type': 'video/mp4',
             'object_key': video_key,
             'uploaded_utc': _utc_now(),
-            'retention_days': VIDEO_RETENTION_DAYS,
+            'retention_days': retention_days,
+            'retention_policy': retention_policy,
+            'archive_opt_in': bool(archive_opt_in),
         }
         uploaded_blob = False
         try:
@@ -938,7 +950,9 @@ def make_router(storage, bucket, admin_token, manifest_source=None, manifest_ttl
                 Metadata={
                     'sha256': digest,
                     'report-id': report_id,
-                    'retention-days': str(VIDEO_RETENTION_DAYS),
+                    'retention-days': str(retention_days),
+                    'retention-policy': retention_policy,
+                    'archive-opt-in': 'true' if archive_opt_in else 'false',
                 },
             )
             uploaded_blob = True
@@ -951,13 +965,16 @@ def make_router(storage, bucket, admin_token, manifest_source=None, manifest_ttl
                 if _is_precondition_failed(exc):
                     winner = json.loads(client.get_object(Bucket=bucket(), Key=index_key)['Body'].read(MAX_BYTES + 1))
                     if isinstance(winner, dict) and winner.get('sha256') == digest:
+                        winner_opt_in = bool(winner.get('archive_opt_in', False))
                         return {
                             'stored': True,
                             'already_stored': True,
                             'report_id': report_id,
                             'video_id': winner['video_id'],
                             'size_bytes': winner['size_bytes'],
-                            'retention_days': winner.get('retention_days', VIDEO_RETENTION_DAYS),
+                            'retention_days': winner.get('retention_days', 0 if winner_opt_in else VIDEO_RETENTION_DAYS),
+                            'retention_policy': winner.get('retention_policy', 'archive_opt_in' if winner_opt_in else '30_days'),
+                            'archive_opt_in': winner_opt_in,
                         }
                     if hasattr(client, 'delete_object'):
                         try:
@@ -980,7 +997,9 @@ def make_router(storage, bucket, admin_token, manifest_source=None, manifest_ttl
             'report_id': report_id,
             'video_id': video_id,
             'size_bytes': size,
-            'retention_days': VIDEO_RETENTION_DAYS,
+            'retention_days': retention_days,
+            'retention_policy': retention_policy,
+            'archive_opt_in': bool(archive_opt_in),
         }
 
     @router.post('/api/support/reports/{report_id}/video', status_code=201)
@@ -990,6 +1009,13 @@ def make_router(storage, bucket, admin_token, manifest_source=None, manifest_ttl
         video_limits.accept(request.client.host if request.client else 'unknown')
         if request.headers.get('X-OpenSAAB-Consent') != 'support-video-v1':
             raise HTTPException(400, 'Review and confirm the video before sending')
+        retention_hdr = (request.headers.get(VIDEO_RETENTION_HEADER) or '').strip().lower()
+        if retention_hdr in ('', VIDEO_RETENTION_DEFAULT):
+            archive_opt_in = False
+        elif retention_hdr == VIDEO_RETENTION_ARCHIVE:
+            archive_opt_in = True
+        else:
+            raise HTTPException(400, 'Invalid video retention preference')
         if request.headers.get('content-type', '').split(';')[0].strip().lower() != 'video/mp4':
             raise HTTPException(415, 'Expected an MP4 video')
         cl = request.headers.get('content-length')
@@ -1023,7 +1049,7 @@ def make_router(storage, bucket, admin_token, manifest_source=None, manifest_ttl
             if size < 12 or not _valid_mp4_header(header):
                 raise HTTPException(400, 'Expected an MP4 video')
             spool.seek(0)
-            return await run_in_threadpool(save_video, report_id, hasher.hexdigest(), size, spool)
+            return await run_in_threadpool(save_video, report_id, hasher.hexdigest(), size, spool, archive_opt_in)
         finally:
             spool.close()
 
@@ -1137,7 +1163,11 @@ def make_router(storage, bucket, admin_token, manifest_source=None, manifest_ttl
             raise HTTPException(503, 'Report storage is temporarily unavailable') from None
         key = meta.get('object_key', '') if isinstance(meta, dict) else ''
         video_id = meta.get('video_id', '') if isinstance(meta, dict) else ''
-        if not isinstance(key, str) or not key.startswith(VIDEO_PREFIX + report_id + '/') or not re.fullmatch(r'OSV-[a-f0-9]{16}', str(video_id)):
+        valid_prefix = isinstance(key, str) and (
+            key.startswith(VIDEO_PREFIX + report_id + '/')
+            or key.startswith(VIDEO_ARCHIVE_PREFIX + report_id + '/')
+        )
+        if not valid_prefix or not re.fullmatch(r'OSV-[a-f0-9]{16}', str(video_id)):
             raise HTTPException(404, 'Video unavailable')
         try:
             obj = client.get_object(Bucket=bucket(), Key=key)

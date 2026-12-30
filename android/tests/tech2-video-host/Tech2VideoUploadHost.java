@@ -115,7 +115,14 @@ public final class Tech2VideoUploadHost {
         check(Tech2VideoUpload.attachedVideoId(filesDir, REPORT_ID) == null, "No attached video yet");
         Tech2VideoUpload.recordVideoReceipt(filesDir, receipt, "screen-1700000000000-00000000-0000-0000-0000-000000000001.mp4");
         check("OSV-0123456789abcdef".equals(Tech2VideoUpload.attachedVideoId(filesDir, REPORT_ID)), "Attached video id found");
+        check(!Tech2VideoUpload.attachedVideoArchiveOptIn(filesDir, REPORT_ID), "Default receipt is not archive opt-in");
         check(Tech2VideoUpload.attachedVideoId(filesDir, "OS-ffffffffffffffffffffffff") == null, "Different report has no video");
+
+        // Record archive opt-in receipt
+        Tech2VideoUpload.Receipt optInReceipt = new Tech2VideoUpload.Receipt(REPORT_ID, "OSV-fedcba9876543210", 2048L, 0, false, true);
+        Tech2VideoUpload.recordVideoReceipt(filesDir, optInReceipt, "screen-1700000000000-00000000-0000-0000-0000-000000000002.mp4");
+        check("OSV-fedcba9876543210".equals(Tech2VideoUpload.attachedVideoId(filesDir, REPORT_ID)), "Opt-in video id found");
+        check(Tech2VideoUpload.attachedVideoArchiveOptIn(filesDir, REPORT_ID), "Opt-in receipt persisted");
     }
 
     private static void testHttpStreaming(File root) throws Exception {
@@ -128,6 +135,7 @@ public final class Tech2VideoUploadHost {
         AtomicInteger statusCode = new AtomicInteger(201);
         AtomicReference<String> responseBody = new AtomicReference<>("");
         AtomicReference<String> seenConsent = new AtomicReference<>("");
+        AtomicReference<String> seenRetention = new AtomicReference<>("");
         AtomicReference<String> seenContentType = new AtomicReference<>("");
         AtomicReference<String> seenMethod = new AtomicReference<>("");
         AtomicReference<byte[]> seenBytes = new AtomicReference<>(new byte[0]);
@@ -137,6 +145,7 @@ public final class Tech2VideoUploadHost {
         server.createContext("/api/support/reports/" + REPORT_ID + "/video", exchange -> {
             seenMethod.set(exchange.getRequestMethod());
             seenConsent.set(exchange.getRequestHeaders().getFirst("X-OpenSAAB-Consent"));
+            seenRetention.set(exchange.getRequestHeaders().getFirst("X-OpenSAAB-Retention"));
             seenContentType.set(exchange.getRequestHeaders().getFirst("Content-Type"));
             ByteArrayOutputStream buf = new ByteArrayOutputStream();
             try (InputStream in = exchange.getRequestBody()) {
@@ -165,17 +174,31 @@ public final class Tech2VideoUploadHost {
             URL endpoint = new URL("http://127.0.0.1:" + server.getAddress().getPort()
                     + "/api/support/reports/" + REPORT_ID + "/video");
 
-            // 1. Happy path 201
+            // 1. Happy path 201 (default 30-day retention)
             statusCode.set(201);
             responseBody.set("{\"stored\":true,\"report_id\":\"" + REPORT_ID + "\",\"video_id\":\"" + videoId
                     + "\",\"size_bytes\":" + clipBytes.length + ",\"retention_days\":30}");
             Tech2VideoUpload.Receipt r1 = Tech2VideoUpload.send(REPORT_ID, clip, (HttpURLConnection) endpoint.openConnection());
             check("POST".equals(seenMethod.get()), "HTTP POST used");
             check("support-video-v1".equals(seenConsent.get()), "Consent header sent");
+            check("30-days".equals(seenRetention.get()), "Default retention header sent");
             check("video/mp4".equals(seenContentType.get()), "Content-Type video/mp4 sent");
             check(Arrays.equals(clipBytes, seenBytes.get()), "Streamed bytes identical");
             check(REPORT_ID.equals(r1.reportId) && videoId.equals(r1.videoId)
-                    && r1.sizeBytes == clipBytes.length && r1.retentionDays == 30 && !r1.alreadyStored, "Receipt parsed");
+                    && r1.sizeBytes == clipBytes.length && r1.retentionDays == 30 && !r1.alreadyStored && !r1.archiveOptIn, "Receipt parsed");
+
+            // 1b. Explicit archive opt-in 201
+            responseBody.set("{\"stored\":true,\"report_id\":\"" + REPORT_ID + "\",\"video_id\":\"" + videoId
+                    + "\",\"size_bytes\":" + clipBytes.length + ",\"retention_days\":0,\"retention_policy\":\"archive_opt_in\",\"archive_opt_in\":true}");
+            Tech2VideoUpload.Receipt rOpt = Tech2VideoUpload.send(REPORT_ID, clip, true, (HttpURLConnection) endpoint.openConnection());
+            check("archive-opt-in".equals(seenRetention.get()), "Opt-in retention header sent");
+            check(rOpt.archiveOptIn && rOpt.retentionDays == 0 && videoId.equals(rOpt.videoId), "Opt-in receipt parsed");
+
+            // 1c. Reject retention_days=0 when archive_opt_in is false
+            responseBody.set("{\"stored\":true,\"report_id\":\"" + REPORT_ID + "\",\"video_id\":\"" + videoId
+                    + "\",\"size_bytes\":" + clipBytes.length + ",\"retention_days\":0,\"archive_opt_in\":false}");
+            expectFailure(() -> Tech2VideoUpload.send(REPORT_ID, clip, (HttpURLConnection) endpoint.openConnection()),
+                    true, "Zero retention without opt-in rejected");
 
             // 2. Idempotent retry 201 with already_stored=true
             responseBody.set("{\"stored\":true,\"already_stored\":true,\"report_id\":\"" + REPORT_ID

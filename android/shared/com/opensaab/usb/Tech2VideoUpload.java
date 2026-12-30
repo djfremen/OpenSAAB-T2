@@ -29,6 +29,9 @@ public final class Tech2VideoUpload {
     public static final long WINDOW_MS = 24L * 60L * 60L * 1000L;
     public static final int RETENTION_DAYS = 30;
     static final String CONSENT_HEADER = "support-video-v1";
+    static final String RETENTION_HEADER = "X-OpenSAAB-Retention";
+    static final String RETENTION_DEFAULT = "30-days";
+    static final String RETENTION_ARCHIVE_OPT_IN = "archive-opt-in";
     static final String RECEIPT_FILE = "last-support-video-upload.json";
     private static final String REPORT_RECEIPT_FILE = "last-support-upload.json";
     private static final long MAX_CLOCK_SKEW_MS = 5L * 60L * 1000L;
@@ -54,13 +57,19 @@ public final class Tech2VideoUpload {
         public final long sizeBytes;
         public final int retentionDays;
         public final boolean alreadyStored;
+        public final boolean archiveOptIn;
 
         Receipt(String reportId, String videoId, long sizeBytes, int retentionDays, boolean alreadyStored) {
+            this(reportId, videoId, sizeBytes, retentionDays, alreadyStored, false);
+        }
+
+        Receipt(String reportId, String videoId, long sizeBytes, int retentionDays, boolean alreadyStored, boolean archiveOptIn) {
             this.reportId = reportId;
             this.videoId = videoId;
             this.sizeBytes = sizeBytes;
             this.retentionDays = retentionDays;
             this.alreadyStored = alreadyStored;
+            this.archiveOptIn = archiveOptIn;
         }
     }
 
@@ -115,15 +124,23 @@ public final class Tech2VideoUpload {
     }
 
     public static Receipt send(String reportId, File clip) throws IOException {
+        return send(reportId, clip, false);
+    }
+
+    public static Receipt send(String reportId, File clip, boolean archiveOptIn) throws IOException {
         if (!validReportId(reportId)) {
             throw new UploadFailure(false, "Invalid support report number.");
         }
         validateClipFile(clip);
         HttpURLConnection connection = (HttpURLConnection) new URL(ENDPOINT_PREFIX + reportId + "/video").openConnection();
-        return send(reportId, clip, connection);
+        return send(reportId, clip, archiveOptIn, connection);
     }
 
     static Receipt send(String reportId, File clip, HttpURLConnection connection) throws IOException {
+        return send(reportId, clip, false, connection);
+    }
+
+    static Receipt send(String reportId, File clip, boolean archiveOptIn, HttpURLConnection connection) throws IOException {
         if (!validReportId(reportId)) {
             throw new UploadFailure(false, "Invalid support report number.");
         }
@@ -138,6 +155,7 @@ public final class Tech2VideoUpload {
             connection.setDoOutput(true);
             connection.setRequestProperty("Content-Type", "video/mp4");
             connection.setRequestProperty("X-OpenSAAB-Consent", CONSENT_HEADER);
+            connection.setRequestProperty(RETENTION_HEADER, archiveOptIn ? RETENTION_ARCHIVE_OPT_IN : RETENTION_DEFAULT);
             connection.setFixedLengthStreamingMode(length);
             transmissionAttempted = true;
             try (InputStream in = new FileInputStream(clip);
@@ -215,14 +233,18 @@ public final class Tech2VideoUpload {
         Long size = jsonLong(json, "size_bytes");
         Long retention = jsonLong(json, "retention_days");
         Boolean already = jsonBoolean(json, "already_stored");
+        boolean optIn = Boolean.TRUE.equals(jsonBoolean(json, "archive_opt_in"));
+        boolean validRetention = optIn
+                ? (retention != null && retention.longValue() == 0L)
+                : (retention != null && retention.longValue() > 0L && retention.longValue() <= 365L);
         if (!Boolean.TRUE.equals(stored)
                 || !expectedReportId.equals(rid)
                 || !validVideoId(vid)
                 || size == null || size.longValue() != expectedSize
-                || retention == null || retention.longValue() <= 0L || retention.longValue() > 365L) {
+                || !validRetention) {
             throw new UploadFailure(true, "Video storage was not confirmed. Keep your local clip and try again.");
         }
-        return new Receipt(rid, vid, size.longValue(), retention.intValue(), Boolean.TRUE.equals(already));
+        return new Receipt(rid, vid, size.longValue(), retention.intValue(), Boolean.TRUE.equals(already), optIn);
     }
 
     public static String recentReportId(File filesDir, long nowEpochMs) {
@@ -257,6 +279,19 @@ public final class Tech2VideoUpload {
         }
     }
 
+    public static boolean attachedVideoArchiveOptIn(File filesDir, String reportId) {
+        if (filesDir == null || !validReportId(reportId)) return false;
+        File file = new File(filesDir, RECEIPT_FILE);
+        if (!file.isFile() || file.length() > 4096L) return false;
+        try {
+            String text = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+            String rid = jsonString(text, "report_id");
+            return reportId.equals(rid) && Boolean.TRUE.equals(jsonBoolean(text, "archive_opt_in"));
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     public static void recordVideoReceipt(File filesDir, Receipt receipt, String clipName) throws IOException {
         if (filesDir == null || receipt == null || !validReportId(receipt.reportId) || !validVideoId(receipt.videoId)) {
             throw new IOException("Invalid video receipt");
@@ -267,6 +302,7 @@ public final class Tech2VideoUpload {
                 .append("\",\"video_id\":\"").append(receipt.videoId)
                 .append("\",\"size_bytes\":").append(receipt.sizeBytes)
                 .append(",\"retention_days\":").append(receipt.retentionDays)
+                .append(",\"archive_opt_in\":").append(receipt.archiveOptIn)
                 .append(",\"uploaded_utc\":\"").append(Instant.now().toString()).append("\"");
         if (!safeClip.isEmpty()) {
             json.append(",\"clip_name\":\"").append(safeClip).append("\"");
