@@ -100,6 +100,7 @@ MDI_CATEGORIES = set('none operator_stop mdi_discovery_timeout mdi_discovery_tra
 MDI_MANAGEMENT_REASONS = set('tcp_connect io_or_timeout reply_decode pdu_absent pdu_version_mismatch pdu_already_running registration_rejected start_rejected release_failed other'.split())
 FAILURE_CATEGORIES.update(MDI_CATEGORIES - {'none','operator_stop'})
 FAILURE_CATEGORIES.update('mdi_usb_config_failed mdi_interface_claim_failed mdi_rndis_failed nano_serial_disconnected nano_rx_status_frame nano_rx_flags_error nano_extended_can_id nano_session_budget nano_native_stopped nano_rx_unverified'.split())
+FAILURE_CATEGORIES.update('programming_safety_paused chipsoft_rx_flags_unverified chipsoft_rx_queue_full chipsoft_tx_queue_full chipsoft_completion_queue_full candi_receive_staging_full chipsoft_tx_reply_unexpected candi_electrical_route_unsupported chipsoft_rx_budget_exceeded chipsoft_worker_ended chipsoft_reply_sequence_unexpected'.split())
 def validate_native_cleanup(v):
     keys={'schema','source','cleanup_replies_ok','cleanup_replies_total','serial_closed','cleanup_confirmed','cleanup_skipped_reason'}
     if not isinstance(v,dict) or set(v)-keys or type(v.get('schema')) is not int or v['schema']!=1 or v.get('source')!='native':
@@ -811,7 +812,7 @@ def make_router(storage, bucket, admin_token, manifest_source=None, manifest_ttl
             elif claimed.get('app') == DESKTOP_APP and claimed.get('platform') in ('macos', 'windows', 'linux'):
                 platform = claimed['platform']
             v = claimed.get('version')
-            if isinstance(v, str) and re.fullmatch(r'[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?:-(?:preview|headunit|ecm-preview|support)\.[0-9]{1,4})?', v):
+            if isinstance(v, str) and re.fullmatch(r'[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?:-(?:(?:preview|beta|headunit|ecm-preview|support)\.[0-9]{1,4}|dev\.[a-z0-9]{1,24}\.[0-9]{1,4}))?', v):
                 version = v
         with rejection_lock:
             if rejection_window['minute'] != minute:

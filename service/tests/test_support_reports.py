@@ -203,5 +203,24 @@ class Reports(unittest.TestCase):
     def test_storage_verification(self):
         self.store.head_object=lambda **kw:{'ContentLength':0,'Metadata':{}}
         self.assertEqual(503,self.send().status_code)
+    def test_all_android_diagnostic_failure_categories_accepted(self):
+        import pathlib, re
+        from support_reports_api import parse_report
+        df_path=pathlib.Path(__file__).resolve().parents[2]/'android'/'shared'/'com'/'opensaab'/'usb'/'DiagnosticFailure.java'
+        if df_path.exists():
+            java_src=df_path.read_text(encoding='utf-8')
+            cats=sorted(set(re.findall(r'return\s+"([a-z0-9_]+)"',java_src)))
+            self.assertGreater(len(cats),30)
+            for cat in cats:
+                report=dict(self.report,failure_category=cat,failure_categories=[{'category':cat}])
+                parsed=json.loads(parse_report(json.dumps(report).encode('utf-8')))
+                self.assertEqual(cat,parsed['failure_category'])
+        for cat in ('programming_safety_paused','chipsoft_rx_flags_unverified','chipsoft_rx_queue_full',
+                    'chipsoft_tx_queue_full','chipsoft_completion_queue_full','candi_receive_staging_full',
+                    'chipsoft_tx_reply_unexpected','candi_electrical_route_unsupported',
+                    'chipsoft_rx_budget_exceeded','chipsoft_worker_ended','chipsoft_reply_sequence_unexpected'):
+            self.setUp()
+            r=self.send(dict(self.report,failure_category=cat))
+            self.assertEqual(201,r.status_code,f'Category {cat} rejected: {r.text}')
 
 if __name__=='__main__':unittest.main()
