@@ -136,19 +136,17 @@ pub fn receive(frame: &Frame) -> Result<Event, String> {
 
 /// Live-session RX classifier:
 /// - Accepts standard 11-bit RX frames (including SW-CAN HV RX wire flag 0x1000 on channel 1).
-/// - Safely ignores verified TX echo/indication frames and 29-bit extended frames instead of
-///   killing the session.
-/// - Preserves fail-closed errors for unknown 1-byte adapter status (e.g. 0x9B) and unknown flags.
+/// - Safely ignores verified TX echo/indication frames, 29-bit extended frames, and 1-byte async
+///   VCX Nano adapter status frames (e.g. 80 <seq> 00 <ch> | 9B) instead of killing the session.
+///   Ignored frames never count as ECU replies or TX completions and remain logged + budgeted.
+/// - Preserves fail-closed errors for unknown RX flags.
 pub fn receive_classified(frame: &Frame) -> Result<RxOutcome, String> {
     if frame.header[0] == 0x80
         && frame.header[2] == 0
         && frame.header[3] <= 1
         && frame.payload.len() == 1
     {
-        return Err(format!(
-            "Nano adapter status {:02X} on channel {} sequence {:02X}; no CAN frame returned",
-            frame.payload[0], frame.header[3], frame.header[1]
-        ));
+        return Ok(RxOutcome::Ignored("adapter_status_frame"));
     }
     let raw = RawCan::decode(frame)?;
     let known_mask = WIRE_FLAG_CAN_29BIT
@@ -1221,9 +1219,18 @@ mod tests {
             receive(&frames[0]).unwrap_err(),
             "Nano adapter status 9B on channel 1 sequence 61; no CAN frame returned"
         );
+        // Live sessions log and ignore transient 1-byte adapter status frames instead of aborting.
+        assert_eq!(
+            receive_classified(&frames[0]).unwrap(),
+            RxOutcome::Ignored("adapter_status_frame")
+        );
         let mut zero = frames[0].clone();
         zero.payload[0] = 0;
         assert!(receive(&zero).is_err());
+        assert_eq!(
+            receive_classified(&zero).unwrap(),
+            RxOutcome::Ignored("adapter_status_frame")
+        );
     }
     #[test]
     fn sequence_wrap_never_reuses_native_ticket() {

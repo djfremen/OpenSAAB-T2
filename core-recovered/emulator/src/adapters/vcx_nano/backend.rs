@@ -80,6 +80,7 @@ impl Bridge {
             let mut opened = [false; 2];
             let started_at = Instant::now();
             let mut rx = 0usize;
+            let mut ignored_rx = 0usize;
             let mut ledger = TxLedger::default();
             let mut observe = |frame: &crate::nano_usb::Frame| -> Result<(), String> {
                 if frame.header[2] != 0 {
@@ -99,10 +100,26 @@ impl Bridge {
                 .map_err(|e| e.to_string())?;
                 // Log before decoding so a rejected/short adapter reply is
                 // retained alongside the original CANdi request.
-                let event = crate::nano_native::receive(frame)?;
-                events
-                    .try_send(event)
-                    .map_err(|_| "Native RX event queue full/closed".to_string())
+                match crate::nano_native::receive_classified(frame)? {
+                    crate::nano_native::RxOutcome::Event(event) => events
+                        .try_send(event)
+                        .map_err(|_| "Native RX event queue full/closed".to_string()),
+                    crate::nano_native::RxOutcome::Ignored(kind) => {
+                        ignored_rx = ignored_rx.saturating_add(1);
+                        if ignored_rx <= 8 {
+                            println!(
+                                "NATIVE_USB_RX_IGNORED kind={kind} count={ignored_rx} ch={} seq={:02X} payload={}",
+                                frame.header[3],
+                                frame.header[1],
+                                hex(&frame.payload)
+                            );
+                        }
+                        if ignored_rx > 10_000 {
+                            return Err("Nano ignored RX budget exceeded".into());
+                        }
+                        Ok(())
+                    }
+                }
             };
             let result = (|| -> Result<(), String> {
                 for channel in 0..2 {

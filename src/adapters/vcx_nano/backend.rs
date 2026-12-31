@@ -197,7 +197,12 @@ impl Bridge {
                     crate::nano_native::RxOutcome::Ignored(kind) => {
                         ignored_rx = ignored_rx.saturating_add(1);
                         if ignored_rx <= 8 {
-                            println!("NATIVE_USB_RX_IGNORED kind={kind} count={ignored_rx}");
+                            println!(
+                                "NATIVE_USB_RX_IGNORED kind={kind} count={ignored_rx} ch={} seq={:02X} payload={}",
+                                frame.header[3],
+                                frame.header[1],
+                                hex(&frame.payload)
+                            );
                         }
                         if ignored_rx > 10_000 {
                             return Err("Nano ignored RX budget exceeded".into());

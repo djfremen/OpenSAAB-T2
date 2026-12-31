@@ -59,6 +59,17 @@ fn encode_authorized(
     })
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum RxOutcome {
+    Event(Event),
+    Ignored(&'static str),
+}
+
+const WIRE_FLAG_CAN_29BIT: u32 = 0x0100;
+const WIRE_FLAG_SW_CAN_HV: u32 = 0x1000;
+const WIRE_FLAG_TX_INDICATION: u32 = 0x0008;
+const WIRE_FLAG_TX_ECHO: u32 = 0x2000;
+
 pub fn receive(frame: &Frame) -> Result<Event, String> {
     // The failing Android DTC capture returned 80 61 00 01 | 9B.
     // Preserve adapter status separately from CAN data. Its precise meaning is
@@ -74,9 +85,8 @@ pub fn receive(frame: &Frame) -> Result<Event, String> {
         ));
     }
     let raw = RawCan::decode(frame)?;
-    // Only flag-zero, standard data RX is proven by this capture-backed profile.
-    // Unknown flags are surfaced, not silently stripped or treated as loopback.
-    if raw.flags != 0 || raw.id > 0x7ff {
+    let valid_flags = raw.flags == 0 || (raw.channel == 1 && raw.flags == WIRE_FLAG_SW_CAN_HV);
+    if !valid_flags || raw.id > 0x7ff {
         return Err("Unverified Nano RX flags or extended identifier".into());
     }
     let frame = CanFrame {
@@ -88,6 +98,31 @@ pub fn receive(frame: &Frame) -> Result<Event, String> {
     };
     frame.validate()?;
     Ok(Event::Received(if raw.channel == 0 { 0 } else { 2 }, frame))
+}
+
+pub fn receive_classified(frame: &Frame) -> Result<RxOutcome, String> {
+    if frame.header[0] == 0x80
+        && frame.header[2] == 0
+        && frame.header[3] <= 1
+        && frame.payload.len() == 1
+    {
+        return Ok(RxOutcome::Ignored("adapter_status_frame"));
+    }
+    let raw = RawCan::decode(frame)?;
+    let known_mask = WIRE_FLAG_CAN_29BIT
+        | WIRE_FLAG_TX_INDICATION
+        | WIRE_FLAG_TX_ECHO
+        | if raw.channel == 1 { WIRE_FLAG_SW_CAN_HV } else { 0 };
+    if (raw.flags & !known_mask) != 0 {
+        return Err("Unverified Nano RX flags or extended identifier".into());
+    }
+    if (raw.flags & (WIRE_FLAG_TX_ECHO | WIRE_FLAG_TX_INDICATION)) != 0 {
+        return Ok(RxOutcome::Ignored("tx_echo_or_indication"));
+    }
+    if raw.id > 0x7ff || (raw.flags & WIRE_FLAG_CAN_29BIT) != 0 {
+        return Ok(RxOutcome::Ignored("extended_id"));
+    }
+    receive(frame).map(RxOutcome::Event)
 }
 
 #[derive(Clone, Debug)]
@@ -802,9 +837,29 @@ mod tests {
             receive(&frames[0]).unwrap_err(),
             "Nano adapter status 9B on channel 1 sequence 61; no CAN frame returned"
         );
+        assert_eq!(
+            receive_classified(&frames[0]).unwrap(),
+            RxOutcome::Ignored("adapter_status_frame")
+        );
         let mut zero = frames[0].clone();
         zero.payload[0] = 0;
         assert!(receive(&zero).is_err());
+        assert_eq!(
+            receive_classified(&zero).unwrap(),
+            RxOutcome::Ignored("adapter_status_frame")
+        );
+        // Verify SW-CAN HV flag (0x1000) is accepted on channel 1, TX echo ignored, unknown rejected.
+        let mut hv = Frame {
+            header: [0x80, 0x96, 0, 1],
+            payload: vec![
+                0, 0, 0x10, 0, 0, 12, 0, 0, 5, 0x41, 0x81, 0x45, 0x47, 4, 0x11, 0, 0, 0,
+            ],
+        };
+        assert!(matches!(receive_classified(&hv).unwrap(), RxOutcome::Event(Event::Received(2, _))));
+        hv.payload[2] = 0x20; // TX echo
+        assert_eq!(receive_classified(&hv).unwrap(), RxOutcome::Ignored("tx_echo_or_indication"));
+        hv.payload[2] = 0x40; // unknown flag
+        assert!(receive_classified(&hv).is_err());
     }
     #[test]
     fn sequence_wrap_never_reuses_native_ticket() {
