@@ -58,7 +58,10 @@ const CHIPSOFT_RX_FLAG_START_OF_MESSAGE: u32 = 0x0002;
 const CHIPSOFT_RX_FLAG_RX_BREAK: u32 = 0x0004;
 const CHIPSOFT_RX_FLAG_TX_INDICATION: u32 = 0x0008;
 const CHIPSOFT_RX_FLAG_CAN_29BIT: u32 = 0x0100;
-const CHIPSOFT_RX_FLAG_SW_CAN_HV_RX: u32 = 0x0400;
+const CHIPSOFT_RX_FLAG_SW_CAN_HV_TX_BIT: u32 = 0x0400;
+const CHIPSOFT_RX_FLAG_SW_CAN_HV_RX: u32 = 0x0001_0000;
+const CHIPSOFT_RX_FLAG_SW_CAN_HS_RX: u32 = 0x0002_0000;
+const CHIPSOFT_RX_FLAG_SW_CAN_NS_RX: u32 = 0x0004_0000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ChipsoftRxAction {
@@ -76,6 +79,9 @@ fn classify_chipsoft_rx(protocol: u32, flags: u32) -> Result<ChipsoftRxAction, S
     let allowed = CHIPSOFT_RX_FLAG_CAN_29BIT
         | if protocol == 0x8008 {
             CHIPSOFT_RX_FLAG_SW_CAN_HV_RX
+                | CHIPSOFT_RX_FLAG_SW_CAN_HS_RX
+                | CHIPSOFT_RX_FLAG_SW_CAN_NS_RX
+                | CHIPSOFT_RX_FLAG_SW_CAN_HV_TX_BIT
         } else {
             0
         };
@@ -236,11 +242,13 @@ impl Bridge {
         let stop = Arc::new(AtomicBool::new(false));
         let cancelled = stop.clone();
         let worker_policy = policy.clone();
+        let stop_dir = directory.to_path_buf();
         let worker = thread::spawn(move || {
             let mut c = Client::new(usb);
             let mut opened = [false; 2];
             let began = Instant::now();
             let mut rx_count = 0u64;
+            let mut host_stopped = false;
             let operation = (|| -> Result<(), String> {
                 super::identity::open_channels(&mut c, &mut opened, |_, _| {})?;
                 ready.try_send(()).map_err(|_| "Native startup cancelled")?;
@@ -262,7 +270,10 @@ impl Bridge {
                                 writeln!(log,"TX t_us={} controller={controller} ticket={} id={:03X} data={:02X?} origin=original-candi",began.elapsed().as_micros(),tx.ticket,tx.frame.id,tx.frame.data).map_err(|e|e.to_string())?;
                                 let reply = match c.checked(&f) {
                                     Ok(r) => r,
-                                    Err(e) if e == "HOST_STOPPED" => return Ok(()),
+                                    Err(e) if e == "HOST_STOPPED" => {
+                                        host_stopped = true;
+                                        return Ok(());
+                                    }
                                     Err(e) => return Err(e),
                                 };
                                 if reply.payload.len() != 8 || reply.payload[4..] != [0; 4] {
@@ -284,7 +295,10 @@ impl Bridge {
                     for p in PROTOCOLS {
                         let reply = match c.exchange(&command(0x10, words(&[p, 10]))) {
                             Ok(r) => r,
-                            Err(e) if e == "HOST_STOPPED" => return Ok(()),
+                            Err(e) if e == "HOST_STOPPED" => {
+                                host_stopped = true;
+                                return Ok(());
+                            }
                             Err(e) => return Err(e),
                         };
                         if reply.status == 0x85 && reply.payload.is_empty() {
@@ -347,6 +361,8 @@ impl Bridge {
                 let _ = failed.try_send(e);
             } else if !clean {
                 let _ = failed.try_send("Chipsoft cleanup incomplete".into());
+            } else if host_stopped && stop_dir.join("native-stop").is_file() {
+                cancelled.store(true, Ordering::Release);
             }
         });
         let mut bridge = Self {
@@ -391,7 +407,16 @@ impl Backend for Bridge {
                     out.push(e)
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
-                Err(_) => return Err("Chipsoft worker ended".into()),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    if let Ok(e) = self.errors.try_recv() {
+                        self.close();
+                        return Err(e);
+                    }
+                    if self.input.is_some() && self.stop.load(Ordering::Acquire) {
+                        break;
+                    }
+                    return Err("Chipsoft worker ended".into());
+                }
             }
         }
         Ok(out)
@@ -451,8 +476,12 @@ mod key_status_tests {
     fn chipsoft_rx_flags_tolerate_swcan_hv_and_ignore_echo_or_status_while_rejecting_unknown() {
         assert_eq!(classify_chipsoft_rx(5, 0), Ok(ChipsoftRxAction::Deliver { extended: false }));
         assert_eq!(classify_chipsoft_rx(5, 0x0100), Ok(ChipsoftRxAction::Deliver { extended: true }));
+        assert_eq!(classify_chipsoft_rx(0x8008, 0x0001_0000), Ok(ChipsoftRxAction::Deliver { extended: false }));
+        assert_eq!(classify_chipsoft_rx(0x8008, 0x0002_0000), Ok(ChipsoftRxAction::Deliver { extended: false }));
+        assert_eq!(classify_chipsoft_rx(0x8008, 0x0004_0000), Ok(ChipsoftRxAction::Deliver { extended: false }));
         assert_eq!(classify_chipsoft_rx(0x8008, 0x0400), Ok(ChipsoftRxAction::Deliver { extended: false }));
-        assert_eq!(classify_chipsoft_rx(0x8008, 0x0500), Ok(ChipsoftRxAction::Deliver { extended: true }));
+        assert_eq!(classify_chipsoft_rx(0x8008, 0x0001_0100), Ok(ChipsoftRxAction::Deliver { extended: true }));
+        assert!(classify_chipsoft_rx(5, 0x0001_0000).is_err());
         assert!(classify_chipsoft_rx(5, 0x0400).is_err());
         assert_eq!(classify_chipsoft_rx(0x8008, 0x0001), Ok(ChipsoftRxAction::Ignore("tx_echo_or_indication")));
         assert_eq!(classify_chipsoft_rx(0x8008, 0x0008), Ok(ChipsoftRxAction::Ignore("tx_echo_or_indication")));

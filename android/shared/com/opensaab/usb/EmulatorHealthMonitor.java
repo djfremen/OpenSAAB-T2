@@ -71,8 +71,14 @@ public final class EmulatorHealthMonitor implements AutoCloseable,Application.Ac
         }catch(Exception ignored){}
         ui.post(()->{synchronized(this){if(closed||!foreground||epoch!=generation||activity.isFinishing()||activity.isDestroyed())return;}
             activity.getSharedPreferences("health-prompts",0).edit().putLong("health_offered",new File(activity.getFilesDir(),"last-emulator-health.json").lastModified()).apply();
-            AlertDialog.Builder builder=new AlertDialog.Builder(activity).setTitle(title!=null?title:explanation!=null?"Vehicle network step failed":reason.equals("unexpected_emulator_exit")?"Emulation stopped unexpectedly":"Emulation may be unresponsive")
-                .setMessage((explanation==null?"":explanation+"\n\n")+"Would you like to send a report to OpenSAAB? A slow operation can also cause this warning. Nothing has been uploaded or restarted.\n\nYou can review the report before sending it. Choosing Send report stops this session first.")
+            boolean inputWait="input_without_display_response".equals(reason);
+            String body=explanation!=null
+                ? explanation+"\n\nWould you like to send a report to OpenSAAB? A slow operation can also cause this warning. Nothing has been uploaded or restarted.\n\nYou can review the report before sending it. Choosing Send report stops this session first."
+                : inputWait
+                ? "The Tech 2 screen hasn't changed for 90 seconds after a button press, though the emulator is still running. Long vehicle steps (such as Clear all DTCs or waiting to turn the ignition key to LOCK) ignore keypad taps until the car step finishes.\n\nChoose Keep waiting if an operation or key prompt is still in progress. Choosing Send report stops this session first."
+                : "Would you like to send a report to OpenSAAB? A slow operation can also cause this warning. Nothing has been uploaded or restarted.\n\nYou can review the report before sending it. Choosing Send report stops this session first.";
+            AlertDialog.Builder builder=new AlertDialog.Builder(activity).setTitle(title!=null?title:explanation!=null?"Vehicle network step failed":reason.equals("unexpected_emulator_exit")?"Emulation stopped unexpectedly":inputWait?"Screen hasn't updated yet":"Emulation may be unresponsive")
+                .setMessage(body)
                 .setPositiveButton("Send report to OpenSAAB",(d,w)->{
                     // Only stop the session this warning belongs to. A later session (for example the
                     // restart after Security Access import) must keep running.
